@@ -27,7 +27,9 @@ class _EventFormScreenState extends State<EventFormScreen> {
   List<int> _lembretes = List.of(NotificacaoService.padrao);
   bool _salvando = false;
   bool _iniciado = false;
-  String? _erro;
+  String? _erro; // erro de servidor/rede (banner)
+  String? _erroTitulo; // erro de validação, no próprio campo
+  String? _erroHorario;
   Compromisso? _editando;
 
   String _d(DateTime d) =>
@@ -69,6 +71,9 @@ class _EventFormScreenState extends State<EventFormScreen> {
       NotificacaoService.lembretes(arg.id).then((v) {
         if (mounted) setState(() => _lembretes = v);
       });
+    } else if (arg is DateTime) {
+      // Novo compromisso já no dia selecionado na agenda.
+      _dia = DateTime(arg.year, arg.month, arg.day);
     }
     _atualizarTextos();
   }
@@ -89,7 +94,7 @@ class _EventFormScreenState extends State<EventFormScreen> {
       firstDate: DateTime(2020),
       lastDate: DateTime(2100),
     );
-    if (d != null) setState(() { _dia = d; _atualizarTextos(); });
+    if (d != null) setState(() { _dia = d; _erroHorario = null; _atualizarTextos(); });
   }
 
   Future<void> _escolherHora(bool inicio) async {
@@ -100,6 +105,7 @@ class _EventFormScreenState extends State<EventFormScreen> {
     if (h == null) return;
     setState(() {
       if (inicio) { _ini = h; } else { _fim = h; }
+      _erroHorario = null;
       _atualizarTextos();
     });
   }
@@ -108,36 +114,57 @@ class _EventFormScreenState extends State<EventFormScreen> {
     final inicio = DateTime(_dia.year, _dia.month, _dia.day, _ini.hour, _ini.minute);
     final fim = _calcularFim();
 
-    if (_titulo.text.trim().isEmpty) {
-      setState(() => _erro = 'Dê um título ao compromisso.');
-      return;
-    }
-    if (!inicio.isBefore(fim)) { // RN01: inicio < fim
-      setState(() => _erro = 'O fim precisa ser depois do início.');
+    final semTitulo = _titulo.text.trim().isEmpty;
+    final horarioInvalido = !inicio.isBefore(fim); // RN01: inicio < fim
+    if (semTitulo || horarioInvalido) {
+      setState(() {
+        _erro = null;
+        _erroTitulo = semTitulo ? 'Dê um título ao compromisso.' : null;
+        _erroHorario =
+            horarioInvalido ? 'O fim precisa ser depois do início.' : null;
+      });
       return;
     }
 
-    setState(() { _salvando = true; _erro = null; });
+    setState(() { _salvando = true; _erro = null; _erroTitulo = null; _erroHorario = null; });
     try {
+      // Permissão de notificação pedida em contexto (só se há lembretes).
+      if (_lembretes.isNotEmpty) await NotificacaoService.pedirPermissao();
+      final ResultadoCompromisso resultado;
       if (_editando == null) {
         final novo = await CompromissoService.criar(
             titulo: _titulo.text, inicio: inicio, fim: fim);
         await NotificacaoService.aplicar(novo, minutos: _lembretes);
+        resultado = ResultadoCompromisso('Compromisso criado.', () async {
+          await CompromissoService.excluir(novo.id);
+          await NotificacaoService.remover(novo.id);
+        });
       } else {
+        final antigo = _editando!;
+        final lembretesAntigos = await NotificacaoService.lembretes(antigo.id);
         await CompromissoService.atualizar(
-            id: _editando!.id, titulo: _titulo.text, inicio: inicio, fim: fim);
+            id: antigo.id, titulo: _titulo.text, inicio: inicio, fim: fim);
         await NotificacaoService.aplicar(
           Compromisso(
-            id: _editando!.id,
+            id: antigo.id,
             titulo: _titulo.text.trim(),
             inicio: inicio,
             fim: fim,
           ),
           minutos: _lembretes,
         );
+        resultado = ResultadoCompromisso('Compromisso atualizado.', () async {
+          await CompromissoService.atualizar(
+              id: antigo.id,
+              titulo: antigo.titulo,
+              inicio: antigo.inicio,
+              fim: antigo.fim);
+          await NotificacaoService.aplicar(antigo, minutos: lembretesAntigos);
+        });
       }
       if (!mounted) return;
-      Navigator.pop(context, true); // true = houve alteração, a Home recarrega
+      // A tela anterior recarrega e mostra o aviso com "Desfazer".
+      Navigator.pop(context, resultado);
     } catch (e) {
       if (mounted) setState(() => _erro = traduzirErro(e));
     } finally {
@@ -159,19 +186,26 @@ class _EventFormScreenState extends State<EventFormScreen> {
               child: Text(
                 _editando == null ? 'Novo compromisso' : 'Editar compromisso',
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                    color: t.textoPrincipal, fontSize: 20, fontWeight: FontWeight.w700),
+                style: AgendaText.titulo2(t),
               ),
             ),
-            const SizedBox(width: 40),
+            const SizedBox(width: AgendaDims.alvoMinimo),
           ],
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 24),
         GlassCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              InsetField(label: 'Título', hint: 'Nome do compromisso', controller: _titulo),
+              InsetField(
+                label: 'Título',
+                hint: 'Nome do compromisso',
+                controller: _titulo,
+                erro: _erroTitulo,
+                onChanged: (_) {
+                  if (_erroTitulo != null) setState(() => _erroTitulo = null);
+                },
+              ),
               const SizedBox(height: 16),
               InsetField(
                   label: 'Data', controller: _dataTxt, readOnly: true, onTap: _escolherData),
@@ -183,26 +217,27 @@ class _EventFormScreenState extends State<EventFormScreen> {
                         label: 'Início', controller: _iniTxt, readOnly: true,
                         onTap: () => _escolherHora(true)),
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 16),
                   Expanded(
                     child: InsetField(
                         label: 'Fim', controller: _fimTxt, readOnly: true,
+                        erro: _erroHorario,
                         onTap: () => _escolherHora(false)),
                   ),
                 ],
               ),
               if (_viraNoite) ...[
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 Text(
                   'Termina no dia seguinte (${_d(DateTime(_dia.year, _dia.month, _dia.day + 1))}).',
                   style: AgendaText.corpoSuave(t),
                 ),
               ],
-              const SizedBox(height: 20),
+              const SizedBox(height: 24),
               Divider(color: t.linha),
               const SizedBox(height: 12),
               Text('LEMBRETES', style: AgendaText.rotulo(t)),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               LembretesEditor(
                 minutos: _lembretes,
                 onChanged: (v) => setState(() => _lembretes = v),
@@ -214,7 +249,7 @@ class _EventFormScreenState extends State<EventFormScreen> {
           const SizedBox(height: 16),
           StatusBanner(texto: _erro!, tipo: BannerTipo.erro),
         ],
-        const SizedBox(height: 20),
+        const SizedBox(height: 24),
         const InfoNote(
           texto: 'Só você vê o título. Os membros do grupo enxergam apenas o horário ocupado.',
         ),
@@ -223,7 +258,7 @@ class _EventFormScreenState extends State<EventFormScreen> {
           label: _salvando ? 'Salvando...' : 'Salvar compromisso',
           onPressed: _salvando ? null : _salvar,
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         GlassButton(label: 'Cancelar', onPressed: () => Navigator.pop(context)),
       ],
     );

@@ -4,6 +4,15 @@ import '../models/modelos.dart';
 import 'auth_service.dart';
 import 'supabase_service.dart';
 
+/// Resultado de criar/editar/excluir: a tela que recebe mostra a mensagem
+/// com o botão "Desfazer", que chama [desfazer].
+class ResultadoCompromisso {
+  const ResultadoCompromisso(this.mensagem, this.desfazer);
+
+  final String mensagem;
+  final Future<void> Function() desfazer;
+}
+
 class CompromissoService {
   static SupabaseClient get _db => SupabaseService.client;
 
@@ -74,5 +83,16 @@ class CompromissoService {
 
   static Future<void> excluir(String id) async {
     await _db.from('compromissos').delete().eq('id', id).timeout(limiteRede);
+  }
+
+  /// Recria um compromisso excluído com o mesmo id (usado no "Desfazer").
+  static Future<void> restaurar(Compromisso c) async {
+    await _db.from('compromissos').insert({
+      'id': c.id,
+      'usuario_id': AuthService.uid,
+      'titulo': c.titulo,
+      'inicio': _utc(c.inicio),
+      'fim': _utc(c.fim),
+    }).timeout(limiteRede);
   }
 }

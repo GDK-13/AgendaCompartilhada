@@ -1,3 +1,4 @@
+import '../identidade.dart';
 import '../models/modelos.dart';
 
 class ConviteService {
@@ -34,7 +35,7 @@ class ConviteService {
       ).toString();
 
   static String mensagem(Grupo g) =>
-      'Entre no grupo "${g.nome}" na Agenda Compartilhada!\n\n'
+      'Entre no grupo "${g.nome}" na ${Identidade.nome}!\n\n'
       '${gerarLink(g.codigo)}\n\n'
       'Se o link não abrir, use o código: ${g.codigo}';
 

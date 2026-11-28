@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../models/modelos.dart';
 import '../services/auth_service.dart';
@@ -8,9 +9,12 @@ import '../services/erros.dart';
 import '../services/grupo_service.dart';
 import '../services/notificacao_service.dart';
 import '../theme/agenda_theme.dart';
+import '../widgets/agenda_snackbar.dart';
 import '../widgets/agenda_widgets.dart';
 import '../widgets/convite_dialog.dart';
 import '../widgets/loading_dialog.dart';
+import '../widgets/filtro_membros.dart';
+import '../widgets/membros_sheet.dart';
 
 const _diasSemana = [
   'Domingo',
@@ -69,6 +73,12 @@ class _GroupScreenState extends State<GroupScreen> {
   String? _erro;
   bool _iniciado = false;
 
+  // Filtro de pessoas (Fluxo A): todos começam selecionados.
+  List<Membro> _membros = [];
+  Set<String> _sel = {};
+  bool _carregandoMembros = true;
+  String? _erroMembros;
+
   // Cada membro mantém a mesma cor ao trocar de dia. Você é sempre o índice 0.
   final Map<String, int> _cores = {};
 
@@ -85,7 +95,9 @@ class _GroupScreenState extends State<GroupScreen> {
       _grupo = arg;
       _cores[AuthService.uid] = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _carregar();
+        if (!mounted) return;
+        _carregar();
+        _carregarMembros();
       });
     } else {
       _carregando = false;
@@ -109,6 +121,20 @@ class _GroupScreenState extends State<GroupScreen> {
     }
 
     final id = ++_reqId;
+
+    // Sem ninguém selecionado não há o que consultar (o servidor também recusa).
+    if (_semSelecao) {
+      setState(() {
+        _ocupacoes = [];
+        _livres = [];
+        _carregando = false;
+        _erro = null;
+      });
+      return;
+    }
+    // null = todos os membros; senão o servidor valida e filtra a lista.
+    final filtro = _todosSelecionados ? null : _sel.toList();
+
     setState(() {
       _carregando = true;
       _erro = null;
@@ -117,8 +143,8 @@ class _GroupScreenState extends State<GroupScreen> {
     try {
       // A ocupação cobre o dia inteiro; os horários livres só a faixa escolhida.
       final r = await Future.wait([
-        GrupoService.ocupacoes(g.id, ini, fim),
-        GrupoService.horariosLivres(g.id, faixaIni, faixaFim),
+        GrupoService.ocupacoes(g.id, ini, fim, membros: filtro),
+        GrupoService.horariosLivres(g.id, faixaIni, faixaFim, membros: filtro),
       ]);
       if (!mounted || id != _reqId) return;
 
@@ -140,6 +166,102 @@ class _GroupScreenState extends State<GroupScreen> {
     }
   }
 
+  Future<void> _carregarMembros() async {
+    final g = _grupo;
+    if (g == null) return;
+    setState(() {
+      _carregandoMembros = true;
+      _erroMembros = null;
+    });
+    try {
+      final lista = await GrupoService.membros(g.id);
+      if (!mounted) return;
+      setState(() {
+        _membros = lista;
+        _sel = {for (final m in lista) m.usuarioId};
+        // Mesma cor no chip e na linha do tempo (você = 0).
+        for (var i = 0; i < lista.length; i++) {
+          _cores[lista[i].usuarioId] = i;
+        }
+      });
+    } catch (e) {
+      debugPrint('Erro ao carregar membros: $e');
+      if (mounted) setState(() => _erroMembros = traduzirErro(e));
+    } finally {
+      if (mounted) setState(() => _carregandoMembros = false);
+    }
+  }
+
+  Future<void> _abrirFiltro() async {
+    final r = await mostrarFiltroMembros(
+      context,
+      membros: _membros,
+      selecionados: _sel,
+      cores: _cores,
+    );
+    if (r == null || !mounted) return;
+    setState(() => _sel = r);
+    _carregar(); // uma consulta só, ao aplicar
+  }
+
+  bool get _todosSelecionados =>
+      _membros.isEmpty || _sel.length == _membros.length;
+
+  bool get _semSelecao => _membros.isNotEmpty && _sel.isEmpty;
+
+  void _alternar(String id) {
+    setState(() {
+      if (!_sel.remove(id)) _sel.add(id);
+    });
+    _carregar();
+  }
+
+  String get _nomesSelecionados {
+    final nomes = [
+      for (final m in _membros)
+        if (_sel.contains(m.usuarioId)) m.nome.trim().split(' ').first,
+    ];
+    if (nomes.length > 4) {
+      return '${nomes.take(3).join(', ')} e mais ${nomes.length - 3}';
+    }
+    if (nomes.length <= 1) return nomes.join();
+    return '${nomes.take(nomes.length - 1).join(', ')} e ${nomes.last}';
+  }
+
+  String get _resumo {
+    if (_membros.isEmpty || _todosSelecionados) {
+      return 'Livres em comum para todo o grupo';
+    }
+    return 'Livres para $_nomesSelecionados';
+  }
+
+  void _ampliarFaixa() {
+    setState(() {
+      _ini = const TimeOfDay(hour: 6, minute: 0);
+      _fim = const TimeOfDay(hour: 23, minute: 0);
+    });
+    _carregar();
+  }
+
+  Future<void> _compartilharLivres(List<Intervalo> livres) async {
+    final linhas = [
+      for (final i in livres)
+        '• ${_hm(i.inicio)} até ${_hm(i.fim)} (${_dur(i.duracao)})',
+    ];
+    final texto = '$_resumo — ${_diasSemana[_dia.weekday % 7]}, '
+        '${_dia.day} de ${_meses[_dia.month - 1]}:\n${linhas.join('\n')}';
+    try {
+      await SharePlus.instance.share(
+        ShareParams(text: texto, subject: 'Horários livres'),
+      );
+    } catch (_) {
+      if (mounted) {
+        mostrarSnack(context, 'Não foi possível compartilhar agora.',
+            erro: true);
+      }
+    }
+  }
+
   Future<void> _sair() async {
     final g = _grupo;
     if (g == null) return;
@@ -147,9 +269,9 @@ class _GroupScreenState extends State<GroupScreen> {
 
     final String aviso;
     if (g.membros <= 1) {
-      aviso = 'Você é o único membro: ao sair, o grupo será excluído agora.';
+      aviso = 'Só você está no grupo: ao sair, ele será excluído agora.';
     } else if (g.membros == 2) {
-      aviso = 'O outro membro será avisado e ficará sozinho no grupo. '
+      aviso = 'A outra pessoa será avisada e o grupo ficará com um único membro. '
           'Se ninguém entrar em ${Grupo.diasParaExcluir} dias, o grupo será '
           'excluído automaticamente.';
     } else {
@@ -170,11 +292,7 @@ class _GroupScreenState extends State<GroupScreen> {
               Text(
                 'Sair do grupo?',
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: t.textoPrincipal,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: AgendaText.titulo2(t),
               ),
               const SizedBox(height: 8),
               Text(aviso,
@@ -188,7 +306,7 @@ class _GroupScreenState extends State<GroupScreen> {
                       onPressed: () => Navigator.pop(ctx, false),
                     ),
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 16),
                   Expanded(
                     child: PrimaryButton(
                       label: 'Sair',
@@ -307,10 +425,16 @@ class _GroupScreenState extends State<GroupScreen> {
             ),
             const Spacer(),
             RoundIconButton(
+              icone: Icons.group_outlined,
+              rotulo: 'Ver membros',
+              onTap: () => mostrarMembros(context, g),
+            ),
+            const SizedBox(width: 12),
+            RoundIconButton(
               icone: Icons.ios_share_rounded,
               onTap: () => mostrarConvite(context, g),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             RoundIconButton(
               icone: Icons.logout_rounded,
               onTap: _sair,
@@ -320,7 +444,7 @@ class _GroupScreenState extends State<GroupScreen> {
       ),
       children: [
         if (g.excluiEm != null) ...[
-          const SizedBox(height: 20),
+          const SizedBox(height: 24),
           StatusBanner(
             texto: 'Você é o único membro. O grupo será excluído em '
                 '${g.excluiEmTexto} se ninguém entrar. Convide alguém com o '
@@ -329,7 +453,7 @@ class _GroupScreenState extends State<GroupScreen> {
             icone: Icons.hourglass_bottom_rounded,
           ),
         ],
-        const SizedBox(height: 20),
+        const SizedBox(height: 24),
         _SeletorDia(
           dia: _dia,
           onAnterior: () =>
@@ -340,7 +464,7 @@ class _GroupScreenState extends State<GroupScreen> {
         ),
         const SizedBox(height: 12),
         GlassCard(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           radius: 22,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -355,7 +479,7 @@ class _GroupScreenState extends State<GroupScreen> {
                       onPressed: () => _escolherHora(true),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: GlassButton(
                       label: 'Às ${_fim.format(context)}',
@@ -366,6 +490,22 @@ class _GroupScreenState extends State<GroupScreen> {
               ),
             ],
           ),
+        ),
+        const SizedBox(height: 12),
+        FiltroMembrosBar(
+          membros: _membros,
+          selecionados: _sel,
+          cores: _cores,
+          carregando: _carregandoMembros,
+          erro: _erroMembros,
+          semSelecao: _semSelecao,
+          onAbrir: _abrirFiltro,
+          onRemover: _alternar,
+          onTodos: () {
+            setState(() => _sel = {for (final m in _membros) m.usuarioId});
+            _carregar();
+          },
+          onTentarDeNovo: _carregarMembros,
         ),
         const SizedBox(height: 16),
         if (_erro != null) ...[
@@ -382,7 +522,7 @@ class _GroupScreenState extends State<GroupScreen> {
             padding: EdgeInsets.symmetric(vertical: 40),
             child: Center(child: CircularProgressIndicator()),
           )
-        else if (_erro == null) ...[
+        else if (_erro == null && !_semSelecao) ...[
           if (g.membros == 1) ...[
             const InfoNote(
               texto: 'Você é o único membro: o resultado mostra só a sua agenda.', // RN09
@@ -392,7 +532,7 @@ class _GroupScreenState extends State<GroupScreen> {
           if (_ocupacoes.isEmpty)
             const EmptyState(
               icone: Icons.event_available_outlined,
-              titulo: 'Ninguém ocupado',
+              titulo: 'Sem compromissos neste dia',
               texto: 'Nenhum membro tem compromisso registrado neste dia.',
             )
           else
@@ -404,28 +544,47 @@ class _GroupScreenState extends State<GroupScreen> {
               inicioH: inicioH,
               fimH: fimH,
             ),
-          const SizedBox(height: 20),
-          Text('LIVRES EM COMUM', style: AgendaText.rotulo(t)),
+          const SizedBox(height: 24),
+          Text(_resumo, style: AgendaText.titulo3(t)),
           const SizedBox(height: 8),
           if (_livres.isEmpty)
-            const EmptyState(
+            EmptyState(
               icone: Icons.event_busy_outlined,
               titulo: 'Nenhum horário em comum',
-              texto: 'Tente outra faixa ou outro dia.',
+              texto: 'Ninguém da seleção está livre ao mesmo tempo nesta '
+                  'faixa. Amplie a faixa, tente outro dia ou selecione '
+                  'menos pessoas.',
+              acoes: [
+                GlassButton(
+                  label: 'Ampliar faixa (6h às 23h)',
+                  onPressed: _ampliarFaixa,
+                ),
+                GlassButton(
+                  label: 'Ver o dia seguinte',
+                  onPressed: () => _mudarDia(
+                      DateTime(_dia.year, _dia.month, _dia.day + 1)),
+                ),
+              ],
             )
-          else
+          else ...[
             for (final i in _livres) ...[
               _LivreTile(
                 intervalo: '${_hm(i.inicio)} até ${_hm(i.fim)}',
                 duracao: _dur(i.duracao),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
             ],
+            const SizedBox(height: 4),
+            GlassButton(
+              label: 'Compartilhar horários livres',
+              onPressed: () => _compartilharLivres(_livres),
+            ),
+          ],
           const SizedBox(height: 4),
           const InfoNote(
             texto: 'O resultado depende da agenda preenchida por cada membro.', // RN07
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           const InfoNote(
             texto:
                 'Só aparecem membros com compromisso neste dia. Os títulos ficam privados: você vê apenas o horário ocupado.',
@@ -458,9 +617,8 @@ class _SeletorDia extends StatelessWidget {
       radius: 22,
       child: Row(
         children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onAnterior,
+          Clicavel(
+ onTap: onAnterior,
             child: SizedBox(
               width: 44,
               height: 44,
@@ -469,9 +627,8 @@ class _SeletorDia extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onEscolher,
+            child: Clicavel(
+ onTap: onEscolher,
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(
@@ -486,9 +643,8 @@ class _SeletorDia extends StatelessWidget {
               ),
             ),
           ),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onProximo,
+          Clicavel(
+ onTap: onProximo,
             child: SizedBox(
               width: 44,
               height: 44,
@@ -512,7 +668,7 @@ class _LivreTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.tokens;
     return GlassCard(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       radius: 22,
       child: Row(
         children: [
@@ -599,6 +755,9 @@ class _GroupTimeline extends StatelessWidget {
     for (final o in ocupacoes) {
       nomes[o.usuarioId] = o.nomeMembro;
     }
+    final pronomes = <String, Pronome>{
+      for (final o in ocupacoes) o.usuarioId: o.pronome,
+    };
     final ids = nomes.keys.toList()
       ..sort((a, b) => (cores[a] ?? 0).compareTo(cores[b] ?? 0));
 
@@ -644,7 +803,7 @@ class _GroupTimeline extends StatelessWidget {
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 color: t.textoSuave,
-                                fontSize: 11,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -668,7 +827,7 @@ class _GroupTimeline extends StatelessWidget {
                           '${(h % 24).toString().padLeft(2, '0')}:00',
                           style: TextStyle(
                             color: t.textoSuave,
-                            fontSize: 10,
+                            fontSize: 12,
                             fontWeight: FontWeight.w500,
                           ),
                         ),
@@ -688,12 +847,41 @@ class _GroupTimeline extends StatelessWidget {
                         top: (horas(l.inicio, base) - inicioH) * hourHeight,
                         height: (horas(l.fim, base) - horas(l.inicio, base)) *
                             hourHeight,
-                        child: Container(
+                        child: Semantics(
+                          container: true,
+                          label: 'Horário livre em comum',
+                          child: Container(
                           decoration: BoxDecoration(
                             color: t.estadoLivre.withValues(alpha: 0.18),
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
                               color: t.estadoLivre.withValues(alpha: 0.45),
+                            ),
+                          ),
+                            child: LayoutBuilder(
+                              builder: (_, c) => c.maxHeight < 28
+                                  ? const SizedBox.shrink()
+                                  : Padding(
+                                      padding: const EdgeInsets.all(8),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Icon(Icons.check_rounded,
+                                              size: 16,
+                                              color: t.textoPrincipal),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            'Livre',
+                                            style: TextStyle(
+                                              color: t.textoSuave,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                             ),
                           ),
                         ),
@@ -708,6 +896,8 @@ class _GroupTimeline extends StatelessWidget {
                               .clamp(10.0, double.infinity),
                           child: _Bloco(
                             cor: t.membro(cores[ids[i]] ?? 0),
+                            rotulo: (pronomes[ids[i]] ?? Pronome.naoInformar)
+                                .rotuloOcupado,
                             mostrarTexto:
                                 (b.$2 - b.$1) * hourHeight >= 26 && colW >= 64,
                           ),
@@ -724,15 +914,27 @@ class _GroupTimeline extends StatelessWidget {
 }
 
 class _Bloco extends StatelessWidget {
-  const _Bloco({required this.cor, required this.mostrarTexto});
+  const _Bloco({
+    required this.cor,
+    required this.rotulo,
+    required this.mostrarTexto,
+  });
 
   final Color cor;
+  final String rotulo;
   final bool mostrarTexto;
 
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return Container(
+    // Texto "Ocupado/Ocupada..." no bloco; em blocos curtos o nome fica no
+    // tooltip e no leitor de tela, então a cor nunca é a única informação.
+    return Semantics(
+      container: true,
+      label: rotulo,
+      child: Tooltip(
+        message: rotulo,
+        child: Container(
       decoration: BoxDecoration(
         color: cor.withValues(alpha: 0.28),
         borderRadius: BorderRadius.circular(10),
@@ -741,16 +943,18 @@ class _Bloco extends StatelessWidget {
       alignment: Alignment.center,
       child: mostrarTexto
           ? Text(
-              'Ocupado',
+              rotulo,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: t.textoPrincipal,
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
               ),
             )
           : null,
+        ),
+      ),
     );
   }
 }

@@ -77,7 +77,7 @@ class _SignupScreenState extends State<SignupScreen> {
         ),
       ),
       children: [
-        const SizedBox(height: 22),
+        const SizedBox(height: 24),
         GlassCard(
           child: Column(
             children: [
@@ -105,7 +105,7 @@ class _SignupScreenState extends State<SignupScreen> {
                 alignment: Alignment.centerLeft,
                 child: Text(
                   'Mínimo de 6 caracteres',
-                  style: TextStyle(fontSize: 11),
+                  style: TextStyle(fontSize: 12),
                 ),
               ),
               if (_erro != null) ...[
@@ -131,8 +131,8 @@ class _SignupScreenState extends State<SignupScreen> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Text('Já tem conta? ', style: AgendaText.corpoSuave(t)),
-            GestureDetector(
-              onTap: () => Navigator.pushReplacementNamed(
+            Clicavel(
+ onTap: () => Navigator.pushReplacementNamed(
                 context,
                 AppRoutes.login,
               ),

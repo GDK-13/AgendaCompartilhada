@@ -2,8 +2,17 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import '../identidade.dart';
+import '../services/auth_service.dart';
 import '../theme/agenda_theme.dart';
 import '../theme/app_theme.dart' as figma;
+
+/// Altura de controle que cresce junto com o tamanho de texto (celular e
+/// desktop), para o rótulo nunca ser cortado por quem usa texto grande.
+double alturaAcessivel(BuildContext context, double base) {
+  final e = MediaQuery.textScalerOf(context).scale(1.0);
+  return base * (e < 1 ? 1.0 : (e > 2.2 ? 2.2 : e));
+}
 
 /// Estilos de texto baseados nos tokens do tema ativo.
 class AgendaText {
@@ -16,6 +25,28 @@ class AgendaText {
         height: 1.15,
       );
 
+  static TextStyle titulo2(AgendaTokens t) => TextStyle(
+        color: t.textoPrincipal,
+        fontSize: 20,
+        fontWeight: FontWeight.w700,
+        height: 1.2,
+      );
+
+  static TextStyle titulo3(AgendaTokens t) => TextStyle(
+        color: t.textoPrincipal,
+        fontSize: 17,
+        fontWeight: FontWeight.w700,
+        height: 1.25,
+      );
+
+  /// Código de convite (destaque, espaçado para leitura).
+  static TextStyle codigo(AgendaTokens t) => TextStyle(
+        color: t.textoPrincipal,
+        fontSize: 26,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 2,
+      );
+
   static TextStyle subtitulo(AgendaTokens t) =>
       TextStyle(color: t.textoSuave, fontSize: 14, height: 1.35);
 
@@ -26,11 +57,11 @@ class AgendaText {
       );
 
   static TextStyle corpoSuave(AgendaTokens t) =>
-      TextStyle(color: t.textoSuave, fontSize: 13, height: 1.35);
+      TextStyle(color: t.textoSuave, fontSize: 14, height: 1.4);
 
   static TextStyle rotulo(AgendaTokens t) => TextStyle(
         color: t.textoSuave,
-        fontSize: 12,
+        fontSize: 13,
         fontWeight: FontWeight.w600,
       );
 
@@ -54,10 +85,13 @@ class AgendaBackground extends StatelessWidget {
       child: Stack(
         children: [
           Positioned.fill(child: ColoredBox(color: t.fundoBase)),
-          _Mancha(left: -70, top: -50, size: 280, color: t.fundoMancha1),
-          _Mancha(left: 220, top: 260, size: 260, color: t.fundoMancha2),
-          _Mancha(left: -80, top: 540, size: 280, color: t.fundoMancha3),
-          _Mancha(left: 230, top: 640, size: 220, color: t.fundoMancha4),
+          // Alto contraste: fundo liso, sem manchas coloridas atrás do texto.
+          if (!t.altoContraste) ...[
+            _Mancha(left: -70, top: -50, size: 280, color: t.fundoMancha1),
+            _Mancha(left: 220, top: 260, size: 260, color: t.fundoMancha2),
+            _Mancha(left: -80, top: 540, size: 280, color: t.fundoMancha3),
+            _Mancha(left: 230, top: 640, size: 220, color: t.fundoMancha4),
+          ],
           Positioned.fill(child: child),
         ],
       ),
@@ -99,6 +133,39 @@ class _Mancha extends StatelessWidget {
   }
 }
 
+/// Anel de foco visível (teclado, desktop e web). Envolve qualquer controle.
+class FocusRing extends StatefulWidget {
+  const FocusRing({super.key, required this.child, required this.raio});
+
+  final Widget child;
+  final double raio;
+
+  @override
+  State<FocusRing> createState() => _FocusRingState();
+}
+
+class _FocusRingState extends State<FocusRing> {
+  bool _foco = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (v) => setState(() => _foco = v),
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(widget.raio),
+          border: _foco ? Border.all(color: t.textoPrincipal, width: 2.5) : null,
+        ),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 /// Painel de acrílico: vidro translúcido com desfoque de fundo, borda e sombra.
 class GlassCard extends StatelessWidget {
   const GlassCard({
@@ -118,6 +185,18 @@ class GlassCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.tokens;
     final borda = BorderRadius.circular(radius);
+    if (t.altoContraste) {
+      // Sem desfoque nem transparência: cartão sólido com borda de 2 px.
+      return Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: forte ? t.vidroForte : t.vidroNormal,
+          borderRadius: borda,
+          border: Border.all(color: t.vidroBorda, width: 2),
+        ),
+        child: child,
+      );
+    }
     return DecoratedBox(
       decoration: BoxDecoration(borderRadius: borda, boxShadow: t.sombraCartao),
       child: ClipRRect(
@@ -174,8 +253,10 @@ class InsetField extends StatefulWidget {
     this.controller,
     this.readOnly = false,
     this.onTap,
+    this.enabled = true,
   });
 
+  final bool enabled;
   final String label;
   final String valor;
   final String? hint;
@@ -196,10 +277,15 @@ class _InsetFieldState extends State<InsetField> {
   late final TextEditingController _controller =
       TextEditingController(text: widget.valor);
 
+  late final FocusNode _foco = FocusNode()..addListener(_aoMudarFoco);
+
   bool _visivel = false;
+
+  void _aoMudarFoco() => setState(() {});
 
   @override
   void dispose() {
+    _foco.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -208,7 +294,10 @@ class _InsetFieldState extends State<InsetField> {
   Widget build(BuildContext context) {
     final t = context.tokens;
     final temErro = widget.erro != null;
-    return Column(
+    final comFoco = _foco.hasFocus && !temErro;
+    return Opacity(
+      opacity: widget.enabled ? 1 : 0.5,
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
@@ -232,20 +321,29 @@ class _InsetFieldState extends State<InsetField> {
             ],
           ),
           child: Container(
-            height: 48,
+            height: alturaAcessivel(context, 48),
             padding: const EdgeInsets.symmetric(horizontal: 16),
             decoration: BoxDecoration(
               color: t.campoFundo,
               borderRadius: BorderRadius.circular(AgendaDims.raioCampo),
               border: Border.all(
-                color: temErro ? t.estadoErro : t.campoBorda,
-                width: temErro ? 1.5 : 1,
+                color: temErro
+                    ? t.estadoErro
+                    : comFoco
+                        ? t.acentoBase
+                        : t.campoBorda,
+                width: temErro || comFoco ? 2 : 1,
               ),
             ),
             child: Row(
               children: [
                 Expanded(
-                  child: TextField(
+                  child: Semantics(
+                    label: widget.label,
+                    hint: widget.erro,
+                    child: TextField(
+                    focusNode: _foco,
+                    enabled: widget.enabled,
                     controller: widget.controller ?? _controller,
                     obscureText: widget.obscure && !_visivel,
                     keyboardType: widget.keyboardType,
@@ -261,19 +359,28 @@ class _InsetFieldState extends State<InsetField> {
                       hintStyle: TextStyle(color: t.textoFraco, fontSize: 15),
                     ),
                   ),
+                  ),
                 ),
                 if (widget.obscure)
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => setState(() => _visivel = !_visivel),
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: Icon(
-                        _visivel
-                            ? Icons.visibility_off_rounded
-                            : Icons.visibility_rounded,
-                        size: 20,
-                        color: t.textoFraco,
+                  Semantics(
+                    button: true,
+                    label: _visivel ? 'Ocultar senha' : 'Mostrar senha',
+                    excludeSemantics: true,
+                    child: InkResponse(
+                      radius: 24,
+                      onTap: widget.enabled
+                          ? () => setState(() => _visivel = !_visivel)
+                          : null,
+                      child: SizedBox(
+                        width: AgendaDims.alvoMinimo,
+                        height: AgendaDims.alvoMinimo,
+                        child: Icon(
+                          _visivel
+                              ? Icons.visibility_off_rounded
+                              : Icons.visibility_rounded,
+                          size: 20,
+                          color: t.textoSuave,
+                        ),
                       ),
                     ),
                   )
@@ -288,13 +395,13 @@ class _InsetFieldState extends State<InsetField> {
             padding: const EdgeInsets.only(left: 4, top: 6),
             child: Row(
               children: [
-                Icon(Icons.error_outline, size: 14, color: t.estadoErro),
+                Icon(Icons.error_outline, size: 16, color: t.estadoErro),
                 const SizedBox(width: 4),
                 Flexible(
                   child: Text(
                     widget.erro!,
                     style: TextStyle(
-                      color: t.estadoErro,
+                      color: t.textoPrincipal,
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
                     ),
@@ -304,9 +411,11 @@ class _InsetFieldState extends State<InsetField> {
             ),
           ),
       ],
+      ),
     );
   }
 }
+
 /// Botão primário com relevo. `perigo` usa a cor de erro (excluir, sair).
 class PrimaryButton extends StatelessWidget {
   const PrimaryButton({
@@ -327,55 +436,79 @@ class PrimaryButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
+    final ativo = onPressed != null;
     final cor = perigo ? t.estadoErro : t.acentoBase;
-    final sobre = perigo ? Colors.white : t.acentoSobre;
+    final sobre = perigo ? AgendaContraste.sobre(t.estadoErro) : t.acentoSobre;
     final borda = BorderRadius.circular(AgendaDims.raioBotao);
-    return Container(
-      height: altura,
-      decoration: BoxDecoration(
-        color: cor,
-        borderRadius: borda,
-        boxShadow: t.sombraBotao,
-        border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
-      ),
-      child: CustomPaint(
-        foregroundPainter: figma.InnerShadowPainter(
-          borda,
-          [
-            BoxShadow(
-              color: t.acentoBrilho,
-              offset: const Offset(0, 2),
-              blurRadius: 0,
+    return Semantics(
+      button: true,
+      enabled: ativo,
+      label: label,
+      excludeSemantics: true,
+      child: Opacity(
+        opacity: ativo ? 1 : 0.45,
+        child: FocusRing(
+          raio: AgendaDims.raioBotao,
+          child: Container(
+            height: alturaAcessivel(context, altura),
+            decoration: BoxDecoration(
+              color: cor,
+              borderRadius: borda,
+              boxShadow: ativo ? t.sombraBotao : null,
+              border: Border.all(color: sobre.withValues(alpha: 0.22)),
             ),
-            BoxShadow(
-              color: t.acentoBaseEscura,
-              offset: const Offset(0, -3),
-              blurRadius: 4,
-            ),
-          ],
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: borda,
-            onTap: onPressed,
-            child: Center(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (icone != null) ...[
-                    Icon(icone, size: 18, color: sobre),
-                    const SizedBox(width: 8),
-                  ],
-                  Text(
-                    label,
-                    style: TextStyle(
-                      color: sobre,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
+            child: CustomPaint(
+              foregroundPainter: figma.InnerShadowPainter(
+                borda,
+                [
+                  BoxShadow(
+                    color: t.acentoBrilho,
+                    offset: const Offset(0, 2),
+                    blurRadius: 0,
+                  ),
+                  BoxShadow(
+                    color: t.acentoBaseEscura,
+                    offset: const Offset(0, -3),
+                    blurRadius: 4,
                   ),
                 ],
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: borda,
+                  onTap: onPressed,
+                  // pressed: realce visível ao tocar
+                  highlightColor: sobre.withValues(alpha: 0.20),
+                  splashColor: sobre.withValues(alpha: 0.28),
+                  hoverColor: sobre.withValues(alpha: 0.14),
+                  focusColor: sobre.withValues(alpha: 0.20),
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (icone != null) ...[
+                              Icon(icone, size: 18, color: sobre),
+                              const SizedBox(width: 8),
+                            ],
+                            Text(
+                              label,
+                              style: TextStyle(
+                                color: sobre,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -403,33 +536,58 @@ class GlassButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
+    final ativo = onPressed != null;
     final borda = BorderRadius.circular(AgendaDims.raioBotao);
-    return Container(
-      height: altura,
-      decoration: BoxDecoration(
-        color: t.vidroNormal,
-        borderRadius: borda,
-        border: Border.all(color: t.vidroBorda),
-        boxShadow: [
-          BoxShadow(
-            color: t.sombraCor.withValues(alpha: t.escuro ? 0.30 : 0.10),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: borda,
-          onTap: onPressed,
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                color: cor ?? t.textoSuave,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
+    return Semantics(
+      button: true,
+      enabled: ativo,
+      label: label,
+      excludeSemantics: true,
+      child: Opacity(
+        opacity: ativo ? 1 : 0.45,
+        child: FocusRing(
+          raio: AgendaDims.raioBotao,
+          child: Container(
+            height: alturaAcessivel(context, altura),
+            decoration: BoxDecoration(
+              color: t.vidroNormal,
+              borderRadius: borda,
+              border: Border.all(color: t.vidroBorda),
+              boxShadow: [
+                BoxShadow(
+                  color: t.sombraCor.withValues(alpha: t.escuro ? 0.30 : 0.10),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: borda,
+                onTap: onPressed,
+                highlightColor: t.textoPrincipal.withValues(alpha: 0.10),
+                splashColor: t.textoPrincipal.withValues(alpha: 0.14),
+                hoverColor: t.textoPrincipal.withValues(alpha: 0.08),
+                focusColor: t.textoPrincipal.withValues(alpha: 0.12),
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          // Texto de botão secundário: cor principal (mais
+                          // contraste) quando não é de perigo.
+                          color: cor ?? t.textoPrincipal,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -441,40 +599,73 @@ class GlassButton extends StatelessWidget {
 
 /// Toggle com botão físico (knob) em relevo.
 class PhysicalToggle extends StatelessWidget {
-  const PhysicalToggle({super.key, required this.valor, this.onChanged});
+  const PhysicalToggle({
+    super.key,
+    required this.valor,
+    this.onChanged,
+    this.rotulo,
+  });
 
   final bool valor;
   final ValueChanged<bool>? onChanged;
 
+  /// Nome lido pelo leitor de tela (ex.: "Notificações").
+  final String? rotulo;
+
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return GestureDetector(
-      onTap: onChanged == null ? null : () => onChanged!(!valor),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        width: 60,
-        height: 34,
-        padding: const EdgeInsets.all(3),
-        alignment: valor ? Alignment.centerRight : Alignment.centerLeft,
-        decoration: BoxDecoration(
-          color: valor ? t.estadoLivre : t.campoFundo,
-          borderRadius: BorderRadius.circular(17),
-          border: Border.all(color: t.campoBorda),
-        ),
-        child: Container(
-          width: 28,
-          height: 28,
-          decoration: BoxDecoration(
-            color: t.superficieKnob,
-            shape: BoxShape.circle,
-            boxShadow: [
-              BoxShadow(
-                color: t.sombraCor.withValues(alpha: t.escuro ? 0.5 : 0.28),
-                blurRadius: 5,
-                offset: const Offset(0, 3),
+    final ativo = onChanged != null;
+    return Semantics(
+      toggled: valor,
+      enabled: ativo,
+      label: rotulo,
+      excludeSemantics: true,
+      onTap: ativo ? () => onChanged!(!valor) : null,
+      child: Opacity(
+        opacity: ativo ? 1 : 0.5,
+        child: SizedBox(
+          height: AgendaDims.alvoMinimo,
+          child: Center(
+            child: FocusRing(
+              raio: 17,
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: ativo ? () => onChanged!(!valor) : null,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    width: 60,
+                    height: 34,
+                    padding: const EdgeInsets.all(3),
+                    alignment:
+                        valor ? Alignment.centerRight : Alignment.centerLeft,
+                    decoration: BoxDecoration(
+                      color: valor ? t.estadoLivre : t.campoFundo,
+                      borderRadius: BorderRadius.circular(17),
+                      border: Border.all(color: t.campoBorda),
+                    ),
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: t.superficieKnob,
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: t.sombraCor
+                                .withValues(alpha: t.escuro ? 0.5 : 0.28),
+                            blurRadius: 5,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -497,22 +688,106 @@ class MemberAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = context.tokens;
     final inicial = nome.isEmpty ? '?' : nome.characters.first.toUpperCase();
-    return Container(
-      width: tamanho,
-      height: tamanho,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: cor,
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.white.withValues(alpha: 0.5)),
+    // Cor da inicial calculada pelo contraste (branco falhava nas cores claras).
+    final sobre = AgendaContraste.sobre(cor);
+    return Semantics(
+      label: nome.isEmpty ? 'Membro' : nome,
+      image: true,
+      excludeSemantics: true,
+      child: Container(
+        width: tamanho,
+        height: tamanho,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: cor,
+          shape: BoxShape.circle,
+          border: Border.all(color: t.superficieKnob.withValues(alpha: 0.6)),
+        ),
+        child: Text(
+          inicial,
+          style: TextStyle(
+            color: sobre,
+            fontSize: tamanho * 0.42,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
       ),
-      child: Text(
-        inicial,
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: tamanho * 0.42,
-          fontWeight: FontWeight.w700,
+    );
+  }
+}
+
+/// Chip de membro (avatar + nome) com estados selecionado/não selecionado.
+/// O estado não depende só da cor: o selecionado mostra um ✓ e borda grossa.
+class MemberChip extends StatelessWidget {
+  const MemberChip({
+    super.key,
+    required this.nome,
+    required this.cor,
+    required this.selecionado,
+    this.onTap,
+  });
+
+  final String nome;
+  final Color cor;
+  final bool selecionado;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    final ativo = onTap != null;
+    return Semantics(
+      button: true,
+      selected: selecionado,
+      enabled: ativo,
+      label: nome,
+      excludeSemantics: true,
+      child: Opacity(
+        opacity: ativo ? 1 : 0.45,
+        child: FocusRing(
+          raio: AgendaDims.alvoMinimo / 2,
+          child: Material(
+            color: selecionado ? t.acentoSuave : t.vidroNormal,
+            shape: StadiumBorder(
+              side: BorderSide(
+                color: selecionado ? t.acentoBase : t.vidroBorda,
+                width: selecionado ? 2 : 1,
+              ),
+            ),
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: onTap,
+              child: ConstrainedBox(
+                constraints:
+                    const BoxConstraints(minHeight: AgendaDims.alvoMinimo),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 6, 14, 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      MemberAvatar(nome: nome, cor: cor, tamanho: 32),
+                      const SizedBox(width: AgendaDims.espaco8),
+                      Flexible(
+                        child: Text(
+                          nome,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AgendaText.corpo(t),
+                        ),
+                      ),
+                      if (selecionado) ...[
+                        const SizedBox(width: AgendaDims.espaco8),
+                        Icon(Icons.check_rounded,
+                            size: 20, color: t.textoPrincipal),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -521,31 +796,73 @@ class MemberAvatar extends StatelessWidget {
 
 /// Botão redondo de vidro (voltar, fechar).
 class RoundIconButton extends StatelessWidget {
-  const RoundIconButton({super.key, required this.icone, this.onTap});
+  const RoundIconButton({
+    super.key,
+    required this.icone,
+    this.onTap,
+    this.rotulo,
+  });
 
   final IconData icone;
   final VoidCallback? onTap;
 
+  /// Nome lido pelo leitor de tela e exibido como tooltip.
+  final String? rotulo;
+
+  String get _rotulo {
+    if (rotulo != null) return rotulo!;
+    if (icone == Icons.chevron_left_rounded ||
+        icone == Icons.arrow_back_rounded) {
+      return 'Voltar';
+    }
+    if (icone == Icons.close_rounded) return 'Fechar';
+    if (icone == Icons.ios_share_rounded) return 'Compartilhar';
+    if (icone == Icons.logout_rounded) return 'Sair';
+    return 'Botão';
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: t.vidroForte,
-          shape: BoxShape.circle,
-          border: Border.all(color: t.vidroBorda),
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      label: _rotulo,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: _rotulo,
+        child: FocusRing(
+          raio: AgendaDims.alvoMinimo / 2,
+          // O desenho continua com 40 px; a área de toque tem 48 px.
+          child: InkResponse(
+            onTap: onTap,
+            radius: AgendaDims.alvoMinimo / 2,
+            highlightColor: t.textoPrincipal.withValues(alpha: 0.10),
+            child: SizedBox(
+              width: AgendaDims.alvoMinimo,
+              height: AgendaDims.alvoMinimo,
+              child: Center(
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: t.vidroForte,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: t.vidroBorda),
+                  ),
+                  child: Icon(icone, size: 22, color: t.textoPrincipal),
+                ),
+              ),
+            ),
+          ),
         ),
-        child: Icon(icone, size: 22, color: t.textoPrincipal),
       ),
     );
   }
 }
 
-/// Logo provisório (o app ainda não tem nome/identidade definidos).
+/// Logo do app: círculo de vidro com o ícone de calendário e check
+/// ("horário livre confirmado"). Nome: [Identidade.nome].
 class AppMark extends StatelessWidget {
   const AppMark({super.key, this.tamanho = 96});
 
@@ -554,17 +871,22 @@ class AppMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return Container(
-      width: tamanho,
-      height: tamanho,
-      decoration: BoxDecoration(
-        color: t.vidroForte,
-        shape: BoxShape.circle,
-        border: Border.all(color: t.vidroBorda),
-        boxShadow: t.sombraCartao,
+    return Semantics(
+      label: Identidade.nome,
+      image: true,
+      excludeSemantics: true,
+      child: Container(
+        width: tamanho,
+        height: tamanho,
+        decoration: BoxDecoration(
+          color: t.vidroForte,
+          shape: BoxShape.circle,
+          border: Border.all(color: t.vidroBorda),
+          boxShadow: t.sombraCartao,
+        ),
+        child: Icon(Icons.event_available_rounded,
+            size: tamanho * 0.46, color: t.acentoBase),
       ),
-      child: Icon(Icons.event_available_rounded,
-          size: tamanho * 0.46, color: t.acentoBase),
     );
   }
 }
@@ -602,7 +924,7 @@ class ScreenHeader extends StatelessWidget {
           ],
         ),
         if (subtitulo != null) ...[
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Text(subtitulo!, style: AgendaText.subtitulo(t)),
         ],
       ],
@@ -619,6 +941,8 @@ class ScreenScaffold extends StatelessWidget {
     this.tabIndex,
     this.onTab,
     this.floatingAction,
+    this.larguraMax,
+    this.corpoFixo = false,
   });
 
   final List<Widget> children;
@@ -627,43 +951,100 @@ class ScreenScaffold extends StatelessWidget {
   final ValueChanged<int>? onTab;
   final Widget? floatingAction;
 
+  /// Largura máxima do conteúdo. Padrão: 1280 no desktop, 640 nas demais.
+  final double? larguraMax;
+
+  /// No desktop, o corpo não rola: quem usa decide a rolagem (ex.: painéis
+  /// que rolam separados, com [GridPaineis]). No celular rola normalmente.
+  final bool corpoFixo;
+
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
+    // Desktop: menu lateral no lugar da tab bar (só nas telas principais).
+    final desktop = tabIndex != null && AgendaBreakpoints.desktop(context);
+    final comTabBar = tabIndex != null && !desktop;
+    // A tab bar cresce com o tamanho do texto: sobe a rolagem e o botão "+".
+    final extraBarra = alturaAcessivel(context, 52) - 52;
+    final margem =
+        desktop ? AgendaBreakpoints.margemDesktop : AgendaDims.espaco24;
+    final largura = larguraMax ??
+        (desktop
+            ? AgendaBreakpoints.larguraMaxima
+            : AgendaBreakpoints.larguraColuna);
+
+    final conteudo = Stack(
+      children: [
+        Positioned.fill(
+          child: () {
+            final corpo = Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: largura),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (header != null) header!,
+                    ...children,
+                  ],
+                ),
+              ),
+            );
+            if (corpoFixo && desktop) {
+              return Padding(
+                padding: EdgeInsets.fromLTRB(margem, 16, margem, 24),
+                child: corpo,
+              );
+            }
+            return SingleChildScrollView(
+              padding:
+                  EdgeInsets.fromLTRB(margem, 16, margem, comTabBar ? 108 + extraBarra : 24),
+              child: corpo,
+            );
+          }(),
+        ),
+        if (floatingAction != null)
+          Positioned(
+            right: desktop ? AgendaBreakpoints.margemDesktop : 34,
+            bottom: comTabBar ? 92 + extraBarra : 24,
+            child: floatingAction!,
+          ),
+        if (comTabBar)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 12,
+            child: Center(
+              child: ConstrainedBox(
+                constraints:
+                    const BoxConstraints(maxWidth: AgendaBreakpoints.larguraColuna),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: GlassTabBar(selected: tabIndex!, onTap: onTab),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+
     return Scaffold(
       backgroundColor: t.fundoBase,
       body: AgendaBackground(
         child: SafeArea(
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(
-                      24, 16, 24, tabIndex == null ? 24 : 108),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (header != null) header!,
-                      ...children,
-                    ],
-                  ),
-                ),
-              ),
-              if (floatingAction != null)
-                Positioned(
-                  right: 34,
-                  bottom: tabIndex == null ? 24 : 92,
-                  child: floatingAction!,
-                ),
-              if (tabIndex != null)
-                Positioned(
-                  left: 24,
-                  right: 24,
-                  bottom: 12,
-                  child: GlassTabBar(selected: tabIndex!, onTap: onTab),
-                ),
-            ],
-          ),
+          child: desktop
+              ? Row(
+                  // Sidebar colada à esquerda, de cima a baixo.
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SideMenu(
+                      selected: tabIndex!,
+                      onTap: onTab,
+                      compacto: !AgendaBreakpoints.menuCompleto(context),
+                    ),
+                    Expanded(child: conteudo),
+                  ],
+                )
+              : conteudo,
         ),
       ),
     );
@@ -677,11 +1058,11 @@ class GlassTabBar extends StatelessWidget {
   final int selected;
   final ValueChanged<int>? onTap;
 
-  static const _itens = <_TabItem>[
-    _TabItem(Icons.calendar_today_outlined, 'Agenda'),
-    _TabItem(Icons.group_outlined, 'Grupos'),
-    _TabItem(Icons.schedule, 'Livres'),
-    _TabItem(Icons.person_outline, 'Perfil'),
+  static const itens = <NavItem>[
+    NavItem(Icons.calendar_today_outlined, 'Agenda'),
+    NavItem(Icons.group_outlined, 'Grupos'),
+    NavItem(Icons.schedule, 'Livres'),
+    NavItem(Icons.person_outline, 'Perfil'),
   ];
 
   @override
@@ -691,13 +1072,20 @@ class GlassTabBar extends StatelessWidget {
       padding: const EdgeInsets.all(8),
       child: Row(
         children: [
-          for (var i = 0; i < _itens.length; i++)
+          for (var i = 0; i < itens.length; i++)
             Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onTap == null ? null : () => onTap!(i),
-                child: Container(
-                  height: 52,
+              child: Semantics(
+                button: true,
+                selected: i == selected,
+                label: itens[i].nome,
+                excludeSemantics: true,
+                child: FocusRing(
+                  raio: 22,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(22),
+                    onTap: onTap == null ? null : () => onTap!(i),
+                    child: Container(
+                  height: alturaAcessivel(context, 52),
                   decoration: BoxDecoration(
                     color: i == selected ? t.acentoSuave : Colors.transparent,
                     borderRadius: BorderRadius.circular(22),
@@ -706,20 +1094,23 @@ class GlassTabBar extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(
-                        _itens[i].icone,
+                        itens[i].icone,
                         size: 20,
                         color: i == selected ? t.acentoBase : t.textoSuave,
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        _itens[i].nome,
+                        itens[i].nome,
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: i == selected ? t.acentoBase : t.textoSuave,
+                          color:
+                              i == selected ? t.textoPrincipal : t.textoSuave,
                         ),
                       ),
                     ],
+                  ),
+                ),
                   ),
                 ),
               ),
@@ -730,8 +1121,9 @@ class GlassTabBar extends StatelessWidget {
   }
 }
 
-class _TabItem {
-  const _TabItem(this.icone, this.nome);
+/// Destino de navegação principal (usado na tab bar e no menu lateral).
+class NavItem {
+  const NavItem(this.icone, this.nome);
   final IconData icone;
   final String nome;
 }
@@ -772,7 +1164,7 @@ class StatusBanner extends StatelessWidget {
         iconePadrao = Icons.info_outline;
     }
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: cor.withValues(alpha: 0.18),
         borderRadius: BorderRadius.circular(AgendaDims.raioCampo + 2),
@@ -782,7 +1174,7 @@ class StatusBanner extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icone ?? iconePadrao, size: 20, color: cor),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -791,15 +1183,27 @@ class StatusBanner extends StatelessWidget {
                     style: TextStyle(
                         color: t.textoPrincipal, fontSize: 13, height: 1.35)),
                 if (acao != null) ...[
-                  const SizedBox(height: 8),
-                  GestureDetector(
-                    onTap: onAcao,
-                    child: Text(
-                      acao!,
-                      style: TextStyle(
-                        color: cor,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                  const SizedBox(height: 4),
+                  Semantics(
+                    button: true,
+                    label: acao,
+                    excludeSemantics: true,
+                    child: InkWell(
+                      onTap: onAcao,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            acao!,
+                            style: TextStyle(
+                              color: t.textoPrincipal,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              decoration: TextDecoration.underline,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -877,11 +1281,7 @@ class EmptyState extends StatelessWidget {
           Text(
             titulo,
             textAlign: TextAlign.center,
-            style: TextStyle(
-              color: t.textoPrincipal,
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-            ),
+            style: AgendaText.titulo2(t),
           ),
           const SizedBox(height: 8),
           Text(texto,
@@ -927,18 +1327,14 @@ class FreeSlotCard extends StatelessWidget {
             ),
             child: Icon(Icons.check_rounded, color: t.estadoLivre),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 16),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   intervalo,
-                  style: TextStyle(
-                    color: t.textoPrincipal,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: AgendaText.titulo3(t),
                 ),
                 Text(duracao, style: AgendaText.corpoSuave(t)),
               ],
@@ -946,6 +1342,424 @@ class FreeSlotCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Pontos de quebra e medidas do layout responsivo.
+/// Celular: 4 colunas, margem 24, espaço entre colunas 16.
+/// Desktop (>= 900 px): 12 colunas, margem 32, espaço entre colunas 24,
+/// conteúdo com largura máxima de 1280 e menu lateral de 248.
+class AgendaBreakpoints {
+  AgendaBreakpoints._();
+
+  static const double desktopMinimo = 900;
+  static const double larguraColuna = 640;
+  static const double larguraMaxima = 1280;
+  static const double larguraMenu = 240;
+  static const double larguraMenuCompacto = 76;
+  static const double larguraMenuCompletoMin = 1280;
+  static const double larguraPainelDia = 340;
+  static const double margemDesktop = 32;
+
+  static bool desktop(BuildContext context) =>
+      MediaQuery.sizeOf(context).width >= desktopMinimo;
+
+  /// Sidebar com rótulos (>= 1280). Entre 900 e 1279 ela vira uma coluna só
+  /// de ícones, para o calendário não ficar espremido.
+  static bool menuCompleto(BuildContext context) =>
+      MediaQuery.sizeOf(context).width >= larguraMenuCompletoMin;
+
+  /// Largura do painel de detalhes do dia.
+  static double painelDia(BuildContext context) {
+    final w = MediaQuery.sizeOf(context).width;
+    if (w >= larguraMenuCompletoMin) return larguraPainelDia;
+    return w >= 1100 ? 320 : 300;
+  }
+}
+
+/// Item da grade: ocupa [desktop] de 12 colunas no desktop e [mobile] de 4
+/// no celular (padrão: largura total).
+class GridItem {
+  const GridItem({required this.child, this.desktop = 12, this.mobile = 4});
+
+  final Widget child;
+  final int desktop;
+  final int mobile;
+}
+
+/// Grade de colunas (12 no desktop, 4 no celular).
+class AgendaGrid extends StatelessWidget {
+  const AgendaGrid({super.key, required this.itens});
+
+  final List<GridItem> itens;
+
+  @override
+  Widget build(BuildContext context) {
+    final desktop = AgendaBreakpoints.desktop(context);
+    final colunas = desktop ? 12 : 4;
+    final calha = desktop ? AgendaDims.espaco24 : AgendaDims.espaco16;
+    return LayoutBuilder(
+      builder: (context, c) {
+        // -0,01 evita quebra de linha por erro de arredondamento.
+        final coluna = (c.maxWidth - calha * (colunas - 1)) / colunas - 0.01;
+        return Wrap(
+          spacing: calha,
+          runSpacing: calha,
+          children: [
+            for (final i in itens)
+              SizedBox(
+                width: () {
+                  final span = (desktop ? i.desktop : i.mobile).clamp(1, colunas);
+                  return coluna * span + calha * (span - 1);
+                }(),
+                child: i.child,
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Menu lateral do desktop (substitui a tab bar): barra colada à esquerda,
+/// em altura total, com a navegação no topo e o usuário no rodapé.
+/// [compacto] mostra só ícones (larguras entre 900 e 1279).
+class SideMenu extends StatelessWidget {
+  const SideMenu({
+    super.key,
+    required this.selected,
+    this.onTap,
+    this.compacto = false,
+  });
+
+  final int selected;
+  final ValueChanged<int>? onTap;
+  final bool compacto;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    final largura = compacto
+        ? AgendaBreakpoints.larguraMenuCompacto
+        : AgendaBreakpoints.larguraMenu;
+    // Fundo praticamente sólido: a sidebar é uma estrutura, não um card.
+    final fundo = Color.alphaBlend(t.vidroForte, t.fundoBase);
+    // As 3 primeiras abas ficam no topo; "Perfil" é o bloco do usuário no rodapé.
+    const navegacao = 3;
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      label: 'Navegação principal',
+      child: Container(
+        width: largura,
+        decoration: BoxDecoration(
+          color: fundo,
+          border: Border(right: BorderSide(color: t.vidroBorda)),
+        ),
+        padding: EdgeInsets.fromLTRB(compacto ? 12 : 16, 24, compacto ? 12 : 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (compacto)
+              const Center(child: AppMark(tamanho: 44))
+            else
+              Row(
+                children: [
+                  const AppMark(tamanho: 44),
+                  const SizedBox(width: AgendaDims.espaco12),
+                  Expanded(
+                    child: Text(
+                      Identidade.nome,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AgendaText.titulo3(t),
+                    ),
+                  ),
+                ],
+              ),
+            const SizedBox(height: AgendaDims.espaco24 + 8),
+            for (var i = 0; i < navegacao; i++) ...[
+              if (i > 0) const SizedBox(height: AgendaDims.espaco4),
+              _SideMenuItem(
+                item: GlassTabBar.itens[i],
+                selecionado: i == selected,
+                compacto: compacto,
+                onTap: onTap == null ? null : () => onTap!(i),
+              ),
+            ],
+            const Spacer(),
+            Divider(height: 1, thickness: 1, color: t.vidroBorda),
+            const SizedBox(height: AgendaDims.espaco12),
+            _SideMenuUsuario(
+              selecionado: selected == navegacao,
+              compacto: compacto,
+              onTap: onTap == null ? null : () => onTap!(navegacao),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SideMenuItem extends StatelessWidget {
+  const _SideMenuItem({
+    required this.item,
+    required this.selecionado,
+    required this.compacto,
+    this.onTap,
+  });
+
+  final NavItem item;
+  final bool selecionado;
+  final bool compacto;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    final raio = BorderRadius.circular(AgendaDims.raioCampo);
+    final icone = Icon(
+      item.icone,
+      size: 22,
+      color: selecionado ? t.acentoBase : t.textoSuave,
+    );
+    return Semantics(
+      button: true,
+      selected: selecionado,
+      label: item.nome,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: compacto ? item.nome : '',
+        child: FocusRing(
+          raio: AgendaDims.raioCampo,
+          child: Material(
+            color: selecionado ? t.acentoSuave : Colors.transparent,
+            borderRadius: raio,
+            child: InkWell(
+              borderRadius: raio,
+              onTap: onTap,
+              hoverColor: t.textoPrincipal.withValues(alpha: 0.08),
+              focusColor: t.textoPrincipal.withValues(alpha: 0.10),
+              child: ConstrainedBox(
+                constraints:
+                    const BoxConstraints(minHeight: AgendaDims.alvoMinimo + 4),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: AgendaDims.espaco12),
+                  child: compacto
+                      ? Center(child: icone)
+                      : Row(
+                          children: [
+                            icone,
+                            const SizedBox(width: AgendaDims.espaco12),
+                            Text(
+                              item.nome,
+                              style: AgendaText.corpo(t).copyWith(
+                                fontWeight: selecionado
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: selecionado
+                                    ? t.textoPrincipal
+                                    : t.textoSuave,
+                              ),
+                            ),
+                            if (selecionado) ...[
+                              const Spacer(),
+                              Container(
+                                width: 4,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  color: t.acentoBase,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Avatar + nome do usuário no rodapé da sidebar. Abre a aba Perfil.
+class _SideMenuUsuario extends StatelessWidget {
+  const _SideMenuUsuario({
+    required this.selecionado,
+    required this.compacto,
+    this.onTap,
+  });
+
+  final bool selecionado;
+  final bool compacto;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    final nome = AuthService.nome;
+    final email = AuthService.email;
+    final raio = BorderRadius.circular(AgendaDims.raioCampo);
+    final avatar = MemberAvatar(nome: nome, cor: t.minhaCor, tamanho: 40);
+    return Semantics(
+      button: true,
+      selected: selecionado,
+      label: 'Perfil de $nome',
+      excludeSemantics: true,
+      child: Tooltip(
+        message: compacto ? nome : '',
+        child: FocusRing(
+          raio: AgendaDims.raioCampo,
+          child: Material(
+            color: selecionado ? t.acentoSuave : Colors.transparent,
+            borderRadius: raio,
+            child: InkWell(
+              borderRadius: raio,
+              onTap: onTap,
+              hoverColor: t.textoPrincipal.withValues(alpha: 0.08),
+              focusColor: t.textoPrincipal.withValues(alpha: 0.10),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compacto ? 0 : 8,
+                  vertical: 8,
+                ),
+                child: compacto
+                    ? Center(child: avatar)
+                    : Row(
+                        children: [
+                          avatar,
+                          const SizedBox(width: AgendaDims.espaco12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  nome,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AgendaText.corpo(t).copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                if (email.isNotEmpty)
+                                  Text(
+                                    email,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AgendaText.corpoSuave(t)
+                                        .copyWith(fontSize: 12),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Área clicável com comportamento de desktop: cursor de mão, realce ao
+/// passar o mouse, foco visível e ativação por Enter/Espaço. Use no lugar de
+/// `GestureDetector` para tudo que o mouse pode clicar.
+class Clicavel extends StatefulWidget {
+  const Clicavel({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.raio = 14,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final double raio;
+
+  @override
+  State<Clicavel> createState() => _ClicavelState();
+}
+
+class _ClicavelState extends State<Clicavel> {
+  bool _hover = false;
+  bool _foco = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    final ativo = widget.onTap != null;
+    return Semantics(
+      button: ativo,
+      enabled: ativo,
+      child: FocusableActionDetector(
+        enabled: ativo,
+        mouseCursor:
+            ativo ? SystemMouseCursors.click : MouseCursor.defer,
+        onShowHoverHighlight: (v) => setState(() => _hover = v),
+        onShowFocusHighlight: (v) => setState(() => _foco = v),
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap?.call();
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              color: _hover && ativo
+                  ? t.textoPrincipal.withValues(alpha: 0.07)
+                  : null,
+              borderRadius: BorderRadius.circular(widget.raio),
+              border: _foco
+                  ? Border.all(color: t.textoPrincipal, width: 2.5)
+                  : null,
+            ),
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Painéis lado a lado na grade de 12 colunas (cada [GridItem.desktop] é o
+/// número de colunas). Cada painel rola sozinho, então o calendário fica
+/// sempre à vista enquanto a lista do dia rola. Deve ficar dentro de um
+/// [Expanded] (use com `ScreenScaffold.corpoFixo`).
+class GridPaineis extends StatelessWidget {
+  const GridPaineis({super.key, required this.paineis});
+
+  final List<GridItem> paineis;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < paineis.length; i++) ...[
+          if (i > 0) const SizedBox(width: AgendaDims.espaco24),
+          Expanded(
+            flex: paineis[i].desktop,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(right: AgendaDims.espaco8),
+              child: paineis[i].child,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

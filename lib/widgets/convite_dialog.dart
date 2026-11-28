@@ -88,11 +88,7 @@ class _ConviteConteudoState extends State<_ConviteConteudo> {
         Text(
           widget.titulo,
           textAlign: TextAlign.center,
-          style: TextStyle(
-            color: t.textoPrincipal,
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-          ),
+          style: AgendaText.titulo2(t),
         ),
         const SizedBox(height: 4),
         Text(
@@ -100,23 +96,18 @@ class _ConviteConteudoState extends State<_ConviteConteudo> {
           textAlign: TextAlign.center,
           style: AgendaText.corpoSuave(t),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 24),
         Text('CÓDIGO', style: AgendaText.rotulo(t)),
         const SizedBox(height: 4),
         SelectableText(
           codigo,
-          style: TextStyle(
-            color: t.textoPrincipal,
-            fontSize: 26,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 2,
-          ),
+          style: AgendaText.codigo(t),
         ),
         const SizedBox(height: 16),
         Text('LINK', style: AgendaText.rotulo(t)),
         const SizedBox(height: 4),
         SelectableText(link, style: AgendaText.corpoSuave(t)),
-        const SizedBox(height: 20),
+        const SizedBox(height: 24),
         Row(
           children: [
             Expanded(

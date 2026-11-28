@@ -33,6 +33,16 @@ class GrupoService {
     return Grupo.fromMap(Map<String, dynamic>.from(row as Map));
   }
 
+  /// Membros do grupo (você primeiro). O servidor confere a participação.
+  static Future<List<Membro>> membros(String grupoId) async {
+    final rows = await _db
+        .rpc('membros_do_grupo', params: {'p_grupo_id': grupoId})
+        .timeout(limiteRede);
+    return _lista(rows)
+        .map((m) => Membro.fromMap(m, meuId: AuthService.uid))
+        .toList();
+  }
+
   /// Aceita o código puro, o link de convite ou a mensagem inteira colada.
   static Future<String> entrar(String entrada) async {
     final codigo = ConviteService.extrairCodigo(entrada) ?? entrada.trim();
@@ -74,12 +84,14 @@ class GrupoService {
   static Future<List<Ocupacao>> ocupacoes(
     String grupoId,
     DateTime inicio,
-    DateTime fim,
-  ) async {
+    DateTime fim, {
+    List<String>? membros,
+  }) async {
     final rows = await _db.rpc('ocupacoes_do_grupo', params: {
       'p_grupo_id': grupoId,
       'p_inicio': _utc(inicio),
       'p_fim': _utc(fim),
+      if (membros != null) 'p_membros': membros,
     }).timeout(limiteRede);
     return _lista(rows).map(Ocupacao.fromMap).toList();
   }
@@ -89,12 +101,14 @@ class GrupoService {
     DateTime inicio,
     DateTime fim, {
     int duracaoMinutos = 60,
+    List<String>? membros,
   }) async {
     final rows = await _db.rpc('horarios_livres_do_grupo', params: {
       'p_grupo_id': grupoId,
       'p_inicio': _utc(inicio),
       'p_fim': _utc(fim),
       'p_duracao_minutos': duracaoMinutos,
+      if (membros != null) 'p_membros': membros,
     }).timeout(limiteRede);
     return _lista(rows).map(Intervalo.fromMap).toList();
   }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../controllers/theme_controller.dart';
 import '../models/modelos.dart';
@@ -10,6 +11,8 @@ import '../services/erros.dart';
 import '../services/grupo_service.dart';
 import '../services/notificacao_service.dart';
 import '../theme/agenda_theme.dart';
+import '../widgets/agenda_desktop.dart';
+import '../widgets/agenda_snackbar.dart';
 import '../widgets/agenda_widgets.dart';
 import '../widgets/loading_dialog.dart';
 import '../widgets/month_calendar.dart';
@@ -39,16 +42,71 @@ class _HomeShellState extends State<HomeShell> {
   DateTime _mesFoco = DateTime.now();
   List<Compromisso> _compromissosMes = [];
 
+  // Próximos compromissos (painel do desktop).
+  List<Compromisso> _proximos = [];
+
   int _reqId = 0;
   int _reqMes = 0;
+
+  // Mantém o foco dentro da tela para os atalhos de teclado do desktop.
+  final FocusNode _atalhos = FocusNode(debugLabel: 'atalhos-agenda');
 
   @override
   void initState() {
     super.initState();
     _recarregar();
     _carregarMes();
+    _carregarProximos();
     _prepararLembretes();
   }
+
+  @override
+  void dispose() {
+    _atalhos.dispose();
+    super.dispose();
+  }
+
+  // Próximos compromissos (30 dias), só os que ainda não terminaram.
+  Future<void> _carregarProximos() async {
+    try {
+      final agora = DateTime.now();
+      final r = await CompromissoService.doPeriodo(
+        agora,
+        agora.add(const Duration(days: 30)),
+      );
+      if (!mounted) return;
+      setState(() {
+        _proximos = r.where((c) => c.fim.isAfter(agora)).take(4).toList();
+      });
+    } catch (e) {
+      debugPrint('Erro ao carregar próximos compromissos: $e');
+    }
+  }
+
+  // Alterna Semana/Mês. Ao voltar para a semana, o mês carregado precisa ser
+  // o do dia selecionado (a grade semanal lê os compromissos desse mês).
+  void _mudarVisao(bool mensal) {
+    setState(() => _mensal = mensal);
+    if (!mensal &&
+        (_dia.year != _mesFoco.year || _dia.month != _mesFoco.month)) {
+      setState(() => _mesFoco = _dia);
+      _carregarMes();
+    }
+  }
+
+  // Setas e atalhos: ±1 semana (visão semanal) ou ±1 mês (visão mensal).
+  void _navegar(int n) {
+    if (_mensal) {
+      final alvo = DateTime(_dia.year, _dia.month + n, 1);
+      final ultimo = DateUtils.getDaysInMonth(alvo.year, alvo.month);
+      _mudarDia(DateTime(
+          alvo.year, alvo.month, _dia.day > ultimo ? ultimo : _dia.day));
+    } else {
+      _mudarDia(DateTime(_dia.year, _dia.month, _dia.day + 7 * n));
+    }
+  }
+
+  void _novoCompromisso() => _abrir(AppRoutes.eventForm, args: _dia);
 
   // Compromissos do mês exibido, só para os marcadores do calendário.
   Future<void> _carregarMes() async {
@@ -68,9 +126,10 @@ class _HomeShellState extends State<HomeShell> {
     _carregarMes();
   }
 
-  // Pede permissão e refaz os lembretes dos próximos 30 dias.
+  // Refaz os lembretes dos próximos 30 dias. A permissão de notificação é
+  // pedida em contexto: ao salvar um compromisso com lembretes ou nas
+  // configurações, não ao abrir a home.
   Future<void> _prepararLembretes() async {
-    await NotificacaoService.pedirPermissao();
     try {
       final agora = DateTime.now();
       final prox = await CompromissoService.doPeriodo(
@@ -145,10 +204,33 @@ class _HomeShellState extends State<HomeShell> {
   // Abre uma rota e recarrega se ela devolveu true.
   Future<void> _abrir(String rota, {Object? args}) async {
     final mudou = await Navigator.pushNamed(context, rota, arguments: args);
-    if (mudou == true) {
+    if (mudou == true || mudou is ResultadoCompromisso) {
       _recarregar();
       _carregarMes();
+      _carregarProximos();
     }
+    if (mudou is ResultadoCompromisso && mounted) _avisarComDesfazer(mudou);
+  }
+
+  // Sucesso de criar/editar/excluir, com "Desfazer".
+  void _avisarComDesfazer(ResultadoCompromisso r) {
+    mostrarSnack(
+      context,
+      r.mensagem,
+      acao: 'Desfazer',
+      onAcao: () async {
+        try {
+          await r.desfazer();
+          if (!mounted) return;
+          _recarregar();
+          _carregarMes();
+          _carregarProximos();
+          mostrarSnack(context, 'Ação desfeita.');
+        } catch (e) {
+          if (mounted) mostrarSnack(context, traduzirErro(e), erro: true);
+        }
+      },
+    );
   }
 
   void _mudarDia(DateTime d) {
@@ -211,6 +293,30 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    // Atalhos só na aba Agenda e só no desktop; nas outras, o mapa fica vazio
+    // (a árvore de widgets continua a mesma ao redimensionar a janela).
+    final atalhosAtivos = _index == 0 && AgendaBreakpoints.desktop(context);
+    return CallbackShortcuts(
+      bindings: atalhosAtivos
+          ? <ShortcutActivator, VoidCallback>{
+              const SingleActivator(LogicalKeyboardKey.keyN): _novoCompromisso,
+              const SingleActivator(LogicalKeyboardKey.keyT): () =>
+                  _mudarDia(DateTime.now()),
+              const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                  _navegar(-1),
+              const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                  _navegar(1),
+            }
+          : const <ShortcutActivator, VoidCallback>{},
+      child: Focus(
+        focusNode: _atalhos,
+        autofocus: true,
+        child: _corpo(),
+      ),
+    );
+  }
+
+  Widget _corpo() {
     return IndexedStack(
       index: _index,
       children: [
@@ -225,9 +331,12 @@ class _HomeShellState extends State<HomeShell> {
           mensal: _mensal,
           mesFoco: _mesFoco,
           compromissosMes: _compromissosMes,
-          onVisao: (v) => setState(() => _mensal = v),
+          grupos: _grupos,
+          proximos: _proximos,
+          onVisao: _mudarVisao,
           onMes: _mudarMes,
-          onNovo: () => _abrir(AppRoutes.eventForm),
+          onNavegar: _navegar,
+          onNovo: _novoCompromisso,
           onDetalhe: (c) => _abrir(AppRoutes.eventDetail, args: c),
         ),
         _GroupsScreen(
@@ -295,8 +404,11 @@ class _AgendaScreen extends StatelessWidget {
     required this.mensal,
     required this.mesFoco,
     required this.compromissosMes,
+    required this.grupos,
+    required this.proximos,
     required this.onVisao,
     required this.onMes,
+    required this.onNavegar,
     required this.onNovo,
     required this.onDetalhe,
   });
@@ -313,22 +425,137 @@ class _AgendaScreen extends StatelessWidget {
   final bool mensal;
   final DateTime mesFoco;
   final List<Compromisso> compromissosMes;
+  final List<Grupo> grupos;
+  final List<Compromisso> proximos;
   final ValueChanged<bool> onVisao;
   final ValueChanged<DateTime> onMes;
+  final ValueChanged<int> onNavegar;
 
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
+    final desktop = AgendaBreakpoints.desktop(context);
+    final mostrarMensal = mensal;
+
+    final calendario = mostrarMensal
+        ? MonthCalendar(
+            selecionado: dia,
+            foco: mesFoco,
+            compromissos: compromissosMes,
+            onDia: onDia,
+            onMes: onMes,
+          )
+        : _WeekStrip(dia: dia, onDia: onDia);
+
+    final seletor = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: VisaoToggle(mensal: mensal, onChanged: onVisao),
+        ),
+        const SizedBox(height: 12),
+        calendario,
+      ],
+    );
+
+    final Widget lista = carregando
+        ? const Padding(
+            padding: EdgeInsets.symmetric(vertical: 40),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        : compromissos.isEmpty
+            ? const EmptyState(
+                icone: Icons.event_available_outlined,
+                titulo: 'Dia livre',
+                texto: 'Você não tem compromissos neste dia.',
+              )
+            : _DayTimeline(
+                dia: dia,
+                compromissos: compromissos,
+                onEventTap: onDetalhe,
+              );
+
+    final dataTexto = Text(
+      '${_diasSemana[dia.weekday % 7]}, ${dia.day} de ${_meses[dia.month - 1]}',
+      style: AgendaText.corpoSuave(t),
+    );
+
+    final banner = erro == null
+        ? null
+        : StatusBanner(
+            texto: erro!,
+            tipo: BannerTipo.erro,
+            acao: 'Tentar de novo',
+            onAcao: onRetry,
+          );
+
+    if (desktop) {
+      // Desktop: cabeçalho único no topo; abaixo, o calendário ocupa a área
+      // central e o painel do dia fica numa coluna fixa à direita.
+      return ScreenScaffold(
+        tabIndex: 0,
+        onTab: onTab,
+        corpoFixo: true,
+        larguraMax: 1680,
+        children: [
+          BarraAgendaDesktop(
+            dia: dia,
+            mensal: mensal,
+            onVisao: onVisao,
+            onNavegar: onNavegar,
+            onHoje: () => onDia(DateTime.now()),
+            onNovo: onNovo,
+          ),
+          const SizedBox(height: 16),
+          if (banner != null) ...[banner, const SizedBox(height: 12)],
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: mensal
+                      ? MesGrade(
+                          foco: mesFoco,
+                          dia: dia,
+                          compromissos: compromissosMes,
+                          onDia: onDia,
+                          onDetalhe: onDetalhe,
+                        )
+                      : SemanaGrade(
+                          dia: dia,
+                          compromissos: compromissosMes,
+                          onDia: onDia,
+                          onDetalhe: onDetalhe,
+                        ),
+                ),
+                const SizedBox(width: 20),
+                SizedBox(
+                  width: AgendaBreakpoints.painelDia(context),
+                  child: PainelDia(
+                    dia: dia,
+                    compromissos: compromissos,
+                    carregando: carregando,
+                    grupos: grupos,
+                    proximos: proximos,
+                    onNovo: onNovo,
+                    onDetalhe: onDetalhe,
+                    onAbrirLivres: () => onTab(grupos.isEmpty ? 1 : 2),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
 
     return ScreenScaffold(
       tabIndex: 0,
       onTab: onTab,
       floatingAction: _AgendaFab(onTap: onNovo),
       children: [
-        Text(
-          '${_diasSemana[dia.weekday % 7]}, ${dia.day} de ${_meses[dia.month - 1]}',
-          style: AgendaText.corpoSuave(t),
-        ),
+        dataTexto,
         const SizedBox(height: 2),
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -336,103 +563,15 @@ class _AgendaScreen extends StatelessWidget {
             Expanded(
               child: Text('Minha agenda', style: AgendaText.titulo(t)),
             ),
-            MemberAvatar(nome: AuthService.nome, cor: t.membroA, tamanho: 48),
+            MemberAvatar(nome: AuthService.nome, cor: t.minhaCor, tamanho: 48),
           ],
         ),
         const SizedBox(height: 18),
-        if (erro != null) ...[
-          StatusBanner(
-            texto: erro!,
-            tipo: BannerTipo.erro,
-            acao: 'Tentar de novo',
-            onAcao: onRetry,
-          ),
-          const SizedBox(height: 12),
-        ],
-        _VisaoToggle(mensal: mensal, onChanged: onVisao),
-        const SizedBox(height: 12),
-        if (mensal)
-          MonthCalendar(
-            selecionado: dia,
-            foco: mesFoco,
-            compromissos: compromissosMes,
-            onDia: onDia,
-            onMes: onMes,
-          )
-        else
-          _WeekStrip(dia: dia, onDia: onDia),
+        if (banner != null) ...[banner, const SizedBox(height: 12)],
+        seletor,
         const SizedBox(height: 16),
-        if (carregando)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 40),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else if (compromissos.isEmpty)
-          const EmptyState(
-            icone: Icons.event_available_outlined,
-            titulo: 'Dia livre',
-            texto: 'Você não tem compromissos neste dia.',
-          )
-        else
-          _DayTimeline(
-            dia: dia,
-            compromissos: compromissos,
-            onEventTap: onDetalhe,
-          ),
+        lista,
       ],
-    );
-  }
-}
-
-/// Alterna entre a faixa semanal e o calendário mensal.
-class _VisaoToggle extends StatelessWidget {
-  const _VisaoToggle({required this.mensal, required this.onChanged});
-
-  final bool mensal;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-
-    Widget opcao(String label, bool ativo, bool valor) => GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => onChanged(valor),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-            decoration: BoxDecoration(
-              color: ativo ? t.acentoBase : Colors.transparent,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                color: ativo ? t.acentoSobre : t.textoSuave,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        );
-
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: t.vidroNormal,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: t.vidroBorda),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            opcao('Semana', !mensal, false),
-            opcao('Mês', mensal, true),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -445,18 +584,36 @@ class _AgendaFab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 56,
-        height: 56,
-        decoration: BoxDecoration(
-          color: t.acentoBase,
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white.withValues(alpha: 0.28)),
-          boxShadow: t.sombraBotao,
+    return Semantics(
+      button: true,
+      label: 'Novo compromisso',
+      excludeSemantics: true,
+      child: Tooltip(
+        message: 'Novo compromisso',
+        child: FocusRing(
+          raio: 28,
+          child: Material(
+            color: t.acentoBase,
+            shape: CircleBorder(
+              side: BorderSide(color: t.acentoSobre.withValues(alpha: 0.28)),
+            ),
+            elevation: 0,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: onTap,
+              highlightColor: t.acentoSobre.withValues(alpha: 0.20),
+              child: Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  boxShadow: t.sombraBotao,
+                ),
+                child: Icon(Icons.add_rounded, size: 32, color: t.acentoSobre),
+              ),
+            ),
+          ),
         ),
-        child: Icon(Icons.add_rounded, size: 32, color: t.acentoSobre),
       ),
     );
   }
@@ -534,9 +691,8 @@ class _WeekStrip extends StatelessWidget {
                       ),
                       if (!ehHoje) ...[
                         const SizedBox(width: 8),
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => onDia(DateTime.now()),
+                        Clicavel(
+ onTap: () => onDia(DateTime.now()),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 10, vertical: 4),
@@ -548,7 +704,7 @@ class _WeekStrip extends StatelessWidget {
                               'Hoje',
                               style: TextStyle(
                                 color: t.acentoBase,
-                                fontSize: 11,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
@@ -569,9 +725,8 @@ class _WeekStrip extends StatelessWidget {
               children: [
                 for (var i = 0; i < 7; i++)
                   Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => onDia(dias[i]),
+                    child: Clicavel(
+ onTap: () => onDia(dias[i]),
                       child: SizedBox(
                         height: 68,
                         child: Builder(builder: (context) {
@@ -597,19 +752,15 @@ class _WeekStrip extends StatelessWidget {
                                     labels[i],
                                     style: TextStyle(
                                       color: sel ? t.acentoSobre : t.textoSuave,
-                                      fontSize: 11,
+                                      fontSize: 12,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                  const SizedBox(height: 5),
+                                  const SizedBox(height: 4),
                                   Text(
                                     '${dias[i].day}',
-                                    style: TextStyle(
-                                      color: sel
-                                          ? t.acentoSobre
-                                          : t.textoPrincipal,
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w700,
+                                    style: AgendaText.titulo3(t).copyWith(
+                                      color: sel ? t.acentoSobre : t.textoPrincipal,
                                     ),
                                   ),
                                 ],
@@ -651,13 +802,25 @@ class _SetaSemana extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: SizedBox(
-        width: 40,
-        height: 40,
-        child: Icon(icone, size: 26, color: t.textoSuave),
+    final anterior = icone == Icons.chevron_left_rounded;
+    return Semantics(
+      button: true,
+      label: anterior ? 'Anterior' : 'Próximo',
+      excludeSemantics: true,
+      child: Tooltip(
+        message: anterior ? 'Anterior' : 'Próximo',
+        child: FocusRing(
+          raio: AgendaDims.alvoMinimo / 2,
+          child: InkResponse(
+            onTap: onTap,
+            radius: AgendaDims.alvoMinimo / 2,
+            child: SizedBox(
+              width: AgendaDims.alvoMinimo,
+              height: AgendaDims.alvoMinimo,
+              child: Icon(icone, size: 26, color: t.textoSuave),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -693,11 +856,8 @@ class _DayTimeline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    final cores = [
-      (t.membroA, t.eventoASuave),
-      (t.membroB, t.eventoBSuave),
-      (t.eventoC, t.eventoCSuave),
-    ];
+    // Os compromissos são seus: usam a cor escolhida no perfil.
+    final cores = [(t.minhaCor, t.minhaCorSuave)];
 
     var inicioH = 8;
     var fimH = 16;
@@ -728,7 +888,7 @@ class _DayTimeline extends StatelessWidget {
                       '${(h % 24).toString().padLeft(2, '0')}:00',
                       style: TextStyle(
                         color: t.textoSuave,
-                        fontSize: 10,
+                        fontSize: 12,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -796,8 +956,8 @@ class _TimelineEvent extends StatelessWidget {
       top: top + 3,
       width: width,
       height: height,
-      child: GestureDetector(
-        onTap: onTap,
+      child: Clicavel(
+ onTap: onTap,
         child: Container(
           decoration: BoxDecoration(
             color: softColor,
@@ -822,7 +982,7 @@ class _TimelineEvent extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               Expanded(
                 child: compacto
                     // Evento curto: título e horário na mesma linha para
@@ -847,7 +1007,7 @@ class _TimelineEvent extends StatelessWidget {
                             maxLines: 1,
                             style: TextStyle(
                               color: t.textoSuave,
-                              fontSize: 10,
+                              fontSize: 12,
                             ),
                           ),
                         ],
@@ -873,7 +1033,7 @@ class _TimelineEvent extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: t.textoSuave,
-                              fontSize: 10,
+                              fontSize: 12,
                             ),
                           ),
                         ],
@@ -912,13 +1072,14 @@ class _GroupsScreen extends StatelessWidget {
 
     return ScreenScaffold(
       tabIndex: 1,
+      larguraMax: 720,
       onTab: onTab,
       header: const ScreenHeader(
         titulo: 'Grupos',
         subtitulo: 'Agendas compartilhadas com outras pessoas',
       ),
       children: [
-        const SizedBox(height: 20),
+        const SizedBox(height: 24),
         if (carregando && grupos.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 40),
@@ -932,9 +1093,8 @@ class _GroupsScreen extends StatelessWidget {
           )
         else
           for (var i = 0; i < grupos.length; i++) ...[
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onAbrir(grupos[i]),
+            Clicavel(
+ onTap: () => onAbrir(grupos[i]),
               child: _GroupTile(
                 title: grupos[i].nome,
                 subtitle:
@@ -981,7 +1141,7 @@ class _GroupTile extends StatelessWidget {
       child: Row(
         children: [
           MemberAvatar(nome: title, cor: color, tamanho: 46),
-          const SizedBox(width: 14),
+          const SizedBox(width: 16),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1081,13 +1241,14 @@ class _FreeSlotsScreenState extends State<_FreeSlotsScreen> {
 
     return ScreenScaffold(
       tabIndex: 2,
+      larguraMax: 720,
       onTab: widget.onTab,
       header: const ScreenHeader(
         titulo: 'Horários livres',
         subtitulo: 'Intervalos em que todos do grupo estão livres',
       ),
       children: [
-        const SizedBox(height: 20),
+        const SizedBox(height: 24),
         if (widget.grupos.isEmpty)
           const EmptyState(
             icone: Icons.group_outlined,
@@ -1150,7 +1311,7 @@ class _FreeSlotsScreenState extends State<_FreeSlotsScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 16),
                 PrimaryButton(
                   label: _buscando ? 'Buscando...' : 'Buscar horários',
                   onPressed: _buscando ? null : _buscar,
@@ -1189,7 +1350,7 @@ class _FreeSlotsScreenState extends State<_FreeSlotsScreen> {
                   intervalo: '${_hm(i.inicio)} até ${_hm(i.fim)}',
                   duracao: _dur(i.duracao),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
               ],
             if (_ocupacoes.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -1232,10 +1393,11 @@ class _ProfileScreen extends StatelessWidget {
 
     return ScreenScaffold(
       tabIndex: 3,
+      larguraMax: 720,
       onTab: onTab,
       header: const ScreenHeader(titulo: 'Perfil'),
       children: [
-        const SizedBox(height: 20),
+        const SizedBox(height: 24),
         GlassCard(
           child: Column(
             children: [
@@ -1248,32 +1410,37 @@ class _ProfileScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onSettings,
+        Semantics(
+          button: true,
+          label: 'Configurações',
+          excludeSemantics: true,
+          child: Clicavel(
+ onTap: onSettings,
           child: GlassCard(
             padding: const EdgeInsets.all(16),
             radius: 22,
             child: Row(
               children: [
-                Icon(Icons.palette_outlined, color: t.acentoBase),
-                const SizedBox(width: 14),
+                Icon(Icons.settings_outlined, color: t.acentoBase),
+                const SizedBox(width: 16),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Aparência', style: AgendaText.corpo(t)),
+                      Text('Configurações', style: AgendaText.corpo(t)),
                       const SizedBox(height: 3),
-                      Text(t.nome, style: AgendaText.corpoSuave(t)),
+                      Text('Perfil, aparência e notificações',
+                          style: AgendaText.corpoSuave(t)),
                     ],
                   ),
                 ),
-                Icon(Icons.chevron_right, color: t.textoFraco),
+                Icon(Icons.chevron_right, color: t.textoSuave),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 20),
+        ),
+        const SizedBox(height: 24),
         GlassButton(
           label: 'Sair da conta',
           onPressed: onLogout,

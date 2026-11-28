@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../controllers/acessibilidade_controller.dart';
 import '../controllers/theme_controller.dart';
 import '../screens/auth_screen.dart';
 import '../screens/event_detail_screen.dart';
@@ -22,6 +23,7 @@ class AppRoutes {
 
   static Map<String, WidgetBuilder> routes({
     required ThemeController themeController,
+    required AcessibilidadeController acessibilidade,
   }) {
     return {
       login: (_) => const AuthScreen(),
@@ -31,7 +33,10 @@ class AppRoutes {
       eventDetail: (_) => const EventDetailScreen(),
       groupForm: (_) => const GroupFormScreen(),
       groupDetail: (_) => const GroupScreen(),
-      settings: (_) => SettingsScreen(themeController: themeController),
+      settings: (_) => SettingsScreen(
+            themeController: themeController,
+            acessibilidade: acessibilidade,
+          ),
     };
   }
 }

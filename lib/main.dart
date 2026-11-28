@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app.dart';
+import 'controllers/acessibilidade_controller.dart';
 import 'controllers/theme_controller.dart';
 import 'services/notificacao_service.dart';
 
@@ -32,9 +33,13 @@ Future<void> main() async {
   final themeController = ThemeController();
   await themeController.carregar();
 
+  final acessibilidade = AcessibilidadeController();
+  await acessibilidade.carregar();
+
   runApp(
     AgendaApp(
       themeController: themeController,
+      acessibilidade: acessibilidade,
     ),
   );
 }

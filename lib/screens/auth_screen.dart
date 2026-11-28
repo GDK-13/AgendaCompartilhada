@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../routes/app_routes.dart';
 import '../services/auth_service.dart';
 import '../services/erros.dart';
+import '../identidade.dart';
 import '../theme/agenda_theme.dart';
 import '../widgets/agenda_widgets.dart';
 
@@ -55,7 +56,7 @@ class _AuthScreenState extends State<AuthScreen> {
         const SizedBox(height: 52),
         const Center(child: AppMark(tamanho: 92)),
         const SizedBox(height: 24),
-        Text('Agenda Compartilhada',
+        Text(Identidade.nome,
             textAlign: TextAlign.center, style: AgendaText.titulo(t)),
         const SizedBox(height: 8),
         Text('Entre para acessar sua agenda e seus grupos.',
@@ -84,7 +85,7 @@ class _AuthScreenState extends State<AuthScreen> {
           const SizedBox(height: 16),
           StatusBanner(texto: _erro!, tipo: BannerTipo.erro),
         ],
-        const SizedBox(height: 20),
+        const SizedBox(height: 24),
         PrimaryButton(
           label: _carregando ? 'Entrando...' : 'Entrar',
           icone: Icons.login_rounded,

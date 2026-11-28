@@ -52,5 +52,12 @@ class AuthService {
         .timeout(limiteRede);
   }
 
+  /// Atualiza o nome nos metadados (os demais campos continuam intactos).
+  static Future<void> salvarNome(String nome) async {
+    await _auth
+        .updateUser(UserAttributes(data: {'nome': nome.trim()}))
+        .timeout(limiteRede);
+  }
+
   static Future<void> sair() => _auth.signOut();
 }

@@ -239,10 +239,7 @@ class _PersonalizadoState extends State<_Personalizado> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text('Lembrete personalizado',
-                style: TextStyle(
-                    color: t.textoPrincipal,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700)),
+                style: AgendaText.titulo3(t)),
             const SizedBox(height: 16),
             InsetField(
               label: 'Quanto tempo antes',
@@ -269,7 +266,7 @@ class _PersonalizadoState extends State<_Personalizado> {
                   ),
               ],
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 24),
             Row(
               children: [
                 Expanded(
@@ -278,7 +275,7 @@ class _PersonalizadoState extends State<_Personalizado> {
                     onPressed: () => Navigator.pop(context),
                   ),
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: 16),
                 Expanded(
                   child: PrimaryButton(label: 'OK', onPressed: _ok),
                 ),

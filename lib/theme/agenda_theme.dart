@@ -20,9 +20,32 @@ class AgendaDims {
   static const double espaco16 = 16;
   static const double espaco24 = 24;
 
+  /// Área mínima de toque (WCAG 2.5.8 / Material: 48 px).
+  static const double alvoMinimo = 48;
+
   static const double desfoqueVidro = 24;
   static const double desfoqueMancha = 35;
   static const String fonte = 'Inter';
+}
+
+/// Cálculo de contraste (WCAG 2.1): escolhe texto claro ou escuro sobre uma cor.
+class AgendaContraste {
+  AgendaContraste._();
+
+  static const Color _claro = Color(0xFFFFFFFF);
+  static const Color _escuro = Color(0xFF1B1B1B);
+
+  static double razao(Color a, Color b) {
+    final la = a.computeLuminance();
+    final lb = b.computeLuminance();
+    final maior = la > lb ? la : lb;
+    final menor = la > lb ? lb : la;
+    return (maior + 0.05) / (menor + 0.05);
+  }
+
+  /// Cor de texto/ícone com melhor contraste sobre [fundo].
+  static Color sobre(Color fundo) =>
+      razao(_claro, fundo) >= razao(_escuro, fundo) ? _claro : _escuro;
 }
 
 /// Adaptador dos tokens exportados do Figma para a API já usada pelo projeto.
@@ -43,13 +66,23 @@ class AgendaTokens extends ThemeExtension<AgendaTokens> {
         vidroSuave = palette['vidro/suave'],
         vidroNormal = palette['vidro/normal'],
         vidroForte = palette['vidro/forte'],
-        vidroBorda = palette['vidro/borda'],
+        // Borda: nos temas claros o token original é branco sobre fundo claro
+        // (some). Aqui vira o próprio texto principal com transparência, o que
+        // dá uma linha visível em qualquer tema.
+        vidroBorda = palette['texto/principal']
+            .withValues(alpha: palette.escuro ? 0.28 : 0.24),
         campoFundo = palette['campo/fundo'],
         campoBorda = palette['campo/borda'],
         campoLip = palette['campo/lip'],
         campoSombra = palette['campo/sombra'],
         textoPrincipal = palette['texto/principal'],
-        textoSuave = palette['texto/suave'],
+        // Texto secundário um passo mais perto do texto principal (mais
+        // contraste que o token original, que já passava em AA).
+        textoSuave = Color.lerp(
+          palette['texto/suave'],
+          palette['texto/principal'],
+          0.32,
+        )!,
         textoFraco = palette['texto/fraco'],
         acentoBase = palette['acento/base'],
         acentoSuave = palette['acento/suave'],
@@ -78,7 +111,9 @@ class AgendaTokens extends ThemeExtension<AgendaTokens> {
         linha = palette['linha'],
         scrim = palette['scrim'],
         superficieKnob = palette['superficie/knob'],
-        superficiePapel = palette['superficie/papel'];
+        superficiePapel = palette['superficie/papel'],
+        corPerfil = 0,
+        altoContraste = false;
 
   const AgendaTokens({
     required this.id,
@@ -128,6 +163,8 @@ class AgendaTokens extends ThemeExtension<AgendaTokens> {
     required this.scrim,
     required this.superficieKnob,
     required this.superficiePapel,
+    this.corPerfil = 0,
+    this.altoContraste = false,
   });
 
   final String id;
@@ -188,6 +225,14 @@ class AgendaTokens extends ThemeExtension<AgendaTokens> {
   final Color superficieKnob;
   final Color superficiePapel;
 
+  /// Índice (0–2) da cor de avatar que a pessoa escolheu nas configurações.
+  /// Vem do perfil e é aplicado ao tema no app.dart, então toda tela que lê
+  /// [minhaCor] acompanha a escolha.
+  final int corPerfil;
+
+  /// Modo de alto contraste: cores sólidas, bordas fortes, sem vidro/manchas.
+  final bool altoContraste;
+
   bool get escuro => brightness == Brightness.dark;
 
   // Compatibilidade com os widgets já existentes.
@@ -222,6 +267,39 @@ class AgendaTokens extends ThemeExtension<AgendaTokens> {
 
   Color membro(int i) => [membroA, membroB, membroC][i % 3];
 
+  /// Cor escolhida pela própria pessoa (avatar, seus compromissos).
+  Color get minhaCor => membro(corPerfil);
+  Color get minhaCorSuave => minhaCor.withValues(alpha: 0.5);
+
+  /// Versão de alto contraste deste tema (texto preto/branco, fundos sólidos,
+  /// bordas de 85% de opacidade, acento mais escuro/claro).
+  AgendaTokens comAltoContraste() {
+    final fg = escuro ? Colors.white : Colors.black;
+    final solido = escuro ? Color.lerp(fundoBase, Colors.white, 0.10)! : Colors.white;
+    final solidoForte =
+        escuro ? Color.lerp(fundoBase, Colors.white, 0.16)! : Colors.white;
+    final acento = Color.lerp(acentoBase, fg, escuro ? 0.35 : 0.40)!;
+    return copyWith(
+      fundoMancha1: fundoBase,
+      fundoMancha2: fundoBase,
+      fundoMancha3: fundoBase,
+      fundoMancha4: fundoBase,
+      vidroNormal: solido,
+      vidroForte: solidoForte,
+      vidroBorda: fg.withValues(alpha: 0.85),
+      campoFundo: solido,
+      campoBorda: fg.withValues(alpha: 0.80),
+      textoPrincipal: fg,
+      textoSuave: Color.lerp(textoSuave, fg, 0.8)!,
+      textoFraco: fg.withValues(alpha: 0.9),
+      acentoBase: acento,
+      acentoSuave: acento.withValues(alpha: 0.22),
+      acentoSobre: AgendaContraste.sobre(acento),
+      linha: fg.withValues(alpha: 0.45),
+      altoContraste: true,
+    );
+  }
+
   @override
   AgendaTokens copyWith({
     Color? fundoBase,
@@ -229,6 +307,20 @@ class AgendaTokens extends ThemeExtension<AgendaTokens> {
     Color? fundoMancha2,
     Color? fundoMancha3,
     Color? fundoMancha4,
+    Color? vidroNormal,
+    Color? vidroForte,
+    Color? vidroBorda,
+    Color? campoFundo,
+    Color? campoBorda,
+    Color? textoPrincipal,
+    Color? textoSuave,
+    Color? textoFraco,
+    Color? acentoBase,
+    Color? acentoSuave,
+    Color? acentoSobre,
+    Color? linha,
+    int? corPerfil,
+    bool? altoContraste,
   }) {
     return AgendaTokens(
       id: id,
@@ -240,19 +332,19 @@ class AgendaTokens extends ThemeExtension<AgendaTokens> {
       fundoMancha3: fundoMancha3 ?? this.fundoMancha3,
       fundoMancha4: fundoMancha4 ?? this.fundoMancha4,
       vidroSuave: vidroSuave,
-      vidroNormal: vidroNormal,
-      vidroForte: vidroForte,
-      vidroBorda: vidroBorda,
-      campoFundo: campoFundo,
-      campoBorda: campoBorda,
+      vidroNormal: vidroNormal ?? this.vidroNormal,
+      vidroForte: vidroForte ?? this.vidroForte,
+      vidroBorda: vidroBorda ?? this.vidroBorda,
+      campoFundo: campoFundo ?? this.campoFundo,
+      campoBorda: campoBorda ?? this.campoBorda,
       campoLip: campoLip,
       campoSombra: campoSombra,
-      textoPrincipal: textoPrincipal,
-      textoSuave: textoSuave,
-      textoFraco: textoFraco,
-      acentoBase: acentoBase,
-      acentoSuave: acentoSuave,
-      acentoSobre: acentoSobre,
+      textoPrincipal: textoPrincipal ?? this.textoPrincipal,
+      textoSuave: textoSuave ?? this.textoSuave,
+      textoFraco: textoFraco ?? this.textoFraco,
+      acentoBase: acentoBase ?? this.acentoBase,
+      acentoSuave: acentoSuave ?? this.acentoSuave,
+      acentoSobre: acentoSobre ?? this.acentoSobre,
       acentoSombra: acentoSombra,
       acentoBrilho: acentoBrilho,
       acentoBaseEscura: acentoBaseEscura,
@@ -274,10 +366,12 @@ class AgendaTokens extends ThemeExtension<AgendaTokens> {
       relevoSombra: relevoSombra,
       relevoSombraCurta: relevoSombraCurta,
       relevoSombraForte: relevoSombraForte,
-      linha: linha,
+      linha: linha ?? this.linha,
       scrim: scrim,
       superficieKnob: superficieKnob,
       superficiePapel: superficiePapel,
+      corPerfil: corPerfil ?? this.corPerfil,
+      altoContraste: altoContraste ?? this.altoContraste,
     );
   }
 

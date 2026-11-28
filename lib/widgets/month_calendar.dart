@@ -100,9 +100,8 @@ class MonthCalendar extends StatelessWidget {
                     ),
                     if (mostrarHoje) ...[
                       const SizedBox(width: 8),
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => onDia(_local(DateTime.now())),
+                      Clicavel(
+ onTap: () => onDia(_local(DateTime.now())),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 4),
@@ -114,7 +113,7 @@ class MonthCalendar extends StatelessWidget {
                             'Hoje',
                             style: TextStyle(
                               color: t.acentoBase,
-                              fontSize: 11,
+                              fontSize: 12,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -175,7 +174,7 @@ class MonthCalendar extends StatelessWidget {
                   _iniciais[dia.weekday % 7],
                   style: TextStyle(
                     color: t.textoSuave,
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -218,13 +217,25 @@ class _Seta extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: SizedBox(
-        width: 40,
-        height: 40,
-        child: Icon(icone, size: 26, color: t.textoSuave),
+    final anterior = icone == Icons.chevron_left_rounded;
+    return Semantics(
+      button: true,
+      label: anterior ? 'Anterior' : 'Próximo',
+      excludeSemantics: true,
+      child: Tooltip(
+        message: anterior ? 'Anterior' : 'Próximo',
+        child: FocusRing(
+          raio: AgendaDims.alvoMinimo / 2,
+          child: InkResponse(
+            onTap: onTap,
+            radius: AgendaDims.alvoMinimo / 2,
+            child: SizedBox(
+              width: AgendaDims.alvoMinimo,
+              height: AgendaDims.alvoMinimo,
+              child: Icon(icone, size: 26, color: t.textoSuave),
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -100,11 +100,7 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
                         Text(
                           'Excluir compromisso?',
                           textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: t.textoPrincipal,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: AgendaText.titulo2(t),
                         ),
                         const SizedBox(height: 8),
                         Text(
@@ -124,7 +120,7 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 14),
+                            const SizedBox(width: 16),
                             Expanded(
                               child: PrimaryButton(
                                 label: 'Excluir',
@@ -150,15 +146,26 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
 
     if (excluir == true && mounted) {
       try {
+        final c = _c!;
+        final lembretes = await NotificacaoService.lembretes(c.id);
+        if (!mounted) return;
         await comLoading(
           context,
           () async {
-            await CompromissoService.excluir(_c!.id);
-            await NotificacaoService.remover(_c!.id);
+            await CompromissoService.excluir(c.id);
+            await NotificacaoService.remover(c.id);
           },
           texto: 'Excluindo...',
         );
-        if (mounted) Navigator.pop(context, true);
+        if (mounted) {
+          Navigator.pop(
+            context,
+            ResultadoCompromisso('Compromisso excluído.', () async {
+              await CompromissoService.restaurar(c);
+              await NotificacaoService.aplicar(c, minutos: lembretes);
+            }),
+          );
+        }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context)
@@ -209,17 +216,13 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
               child: Text(
                 'Detalhes',
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: t.textoPrincipal,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: AgendaText.titulo2(t),
               ),
             ),
             const SizedBox(width: 40),
           ],
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 24),
         GlassCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -231,11 +234,11 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
                     width: 6,
                     height: 64,
                     decoration: BoxDecoration(
-                      color: t.membroB,
+                      color: t.minhaCor,
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 16),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -255,21 +258,17 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 24),
               Divider(color: t.linha),
               const SizedBox(height: 16),
               Text('HORÁRIO', style: AgendaText.rotulo(t)),
-              const SizedBox(height: 5),
+              const SizedBox(height: 4),
               Row(
                 children: [
                   Expanded(
                     child: Text(
                       '${_hm(c.inicio)} – ${_hm(c.fim)}',
-                      style: TextStyle(
-                        color: t.textoPrincipal,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: AgendaText.titulo3(t),
                     ),
                   ),
                   Text(
@@ -278,9 +277,9 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 24),
               Text('LEMBRETES', style: AgendaText.rotulo(t)),
-              const SizedBox(height: 5),
+              const SizedBox(height: 4),
               LembretesEditor(
                 minutos: _lembretes,
                 onChanged: (v) {
@@ -288,11 +287,11 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
                   NotificacaoService.aplicar(c, minutos: v);
                 },
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 24),
               Text('VISIBILIDADE', style: AgendaText.rotulo(t)),
-              const SizedBox(height: 5),
+              const SizedBox(height: 4),
               Text(
-                'Membros veem só "Ocupado" e o horário',
+                'Outros membros veem só o horário ocupado',
                 style: AgendaText.corpo(t),
               ),
             ],
@@ -307,10 +306,13 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
               AppRoutes.eventForm,
               arguments: c,
             );
-            if (mudou == true && context.mounted) Navigator.pop(context, true);
+            if ((mudou == true || mudou is ResultadoCompromisso) &&
+                context.mounted) {
+              Navigator.pop(context, mudou);
+            }
           },
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         GlassButton(
           label: 'Excluir compromisso',
           cor: t.estadoErro,

@@ -57,7 +57,7 @@ class _GroupFormScreenState extends State<GroupFormScreen> {
         ),
       ),
       children: [
-        const SizedBox(height: 20),
+        const SizedBox(height: 24),
         GlassCard(
           child: InsetField(
             label: 'Nome do grupo',
@@ -69,7 +69,7 @@ class _GroupFormScreenState extends State<GroupFormScreen> {
           const SizedBox(height: 16),
           StatusBanner(texto: _erro!, tipo: BannerTipo.erro),
         ],
-        const SizedBox(height: 20),
+        const SizedBox(height: 24),
         PrimaryButton(
           label: _salvando ? 'Criando...' : 'Criar grupo',
           icone: Icons.group_add_outlined,
