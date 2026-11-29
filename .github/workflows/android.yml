@@ -20,6 +20,9 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # Guarda as dependências do Gradle entre execuções (menos downloads, menos 429).
+      - uses: gradle/actions/setup-gradle@v4
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -42,11 +45,20 @@ jobs:
 
       - run: flutter pub get
 
+      # Tenta até 3 vezes: o Maven Central às vezes devolve 429 para IPs de runners.
       - name: Build APK
-        run: >
-          flutter build apk --release --no-shrink
-          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
-          --dart-define=SUPABASE_PUBLISHABLE_KEY=${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          for i in 1 2 3; do
+            flutter build apk --release --no-shrink \
+              --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+              --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" && exit 0
+            echo "::warning::Build falhou (tentativa $i/3). Aguardando antes de tentar de novo..."
+            sleep $((i * 45))
+          done
+          exit 1
 
       - name: Renomear APK
         run: cp build/app/outputs/flutter-apk/app-release.apk agenda-compartilhada.apk
