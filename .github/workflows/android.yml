@@ -1,0 +1,66 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write # necessário só para anexar o APK na Release (tags v*)
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Verificar pasta android/
+        run: |
+          if [ ! -d android ]; then
+            echo "::error::A pasta android/ não está no repositório. Faça commit dela (ela tem o manifest, o ícone de notificação e o intent-filter do deep link)."
+            exit 1
+          fi
+
+      - name: Desligar minify/shrink (R8) no gradle
+        run: |
+          for f in android/app/build.gradle android/app/build.gradle.kts; do
+            [ -f "$f" ] || continue
+            sed -i -E 's/(isMinifyEnabled|isShrinkResources)([[:space:]]*=[[:space:]]*)true/\1\2false/g; s/(minifyEnabled|shrinkResources)([[:space:]]+)true/\1\2false/g' "$f"
+            echo "== $f =="; grep -n -i -E 'minify|shrink|proguard' "$f" || true
+          done
+
+      - run: flutter pub get
+
+      - name: Build APK
+        run: >
+          flutter build apk --release --no-shrink
+          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
+          --dart-define=SUPABASE_PUBLISHABLE_KEY=${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+
+      - name: Renomear APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk agenda-compartilhada.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-android
+          path: agenda-compartilhada.apk
+          compression-level: 0
+          if-no-files-found: error
+
+      # Em tags v* (ex.: git tag v0.1.0 && git push --tags) o APK vai direto
+      # na aba Releases, baixável como .apk puro, sem zip.
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          files: agenda-compartilhada.apk
