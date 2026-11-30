@@ -16,7 +16,8 @@ void mostrarSnack(
   final sobre = AgendaContraste.sobre(fundo);
   final messenger = ScaffoldMessenger.of(context);
   messenger.hideCurrentSnackBar();
-  messenger.showSnackBar(
+  final duracao = Duration(seconds: acao == null ? 4 : 6);
+  final controle = messenger.showSnackBar(
     SnackBar(
       behavior: SnackBarBehavior.floating,
       margin: const EdgeInsets.fromLTRB(
@@ -26,7 +27,7 @@ void mostrarSnack(
         100, // acima da tab bar
       ),
       backgroundColor: fundo,
-      duration: Duration(seconds: acao == null ? 4 : 6),
+      duration: duracao,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AgendaDims.raioCampo),
       ),
@@ -52,4 +53,11 @@ void mostrarSnack(
             ),
     ),
   );
+  // Em versões novas do Flutter, SnackBar com ação não some sozinho (e no
+  // celular com leitor de tela também não). Fecha por tempo, sempre.
+  Future.delayed(duracao, () {
+    try {
+      controle.close();
+    } catch (_) {}
+  });
 }

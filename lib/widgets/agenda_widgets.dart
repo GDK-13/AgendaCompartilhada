@@ -526,9 +526,13 @@ class GlassButton extends StatelessWidget {
     this.onPressed,
     this.cor,
     this.altura = 50,
+    this.rotuloSemantico,
   });
 
   final String label;
+
+  /// Texto lido pelo leitor de tela, ex.: "Data: 29/11" (padrão: [label]).
+  final String? rotuloSemantico;
   final VoidCallback? onPressed;
   final Color? cor;
   final double altura;
@@ -541,7 +545,7 @@ class GlassButton extends StatelessWidget {
     return Semantics(
       button: true,
       enabled: ativo,
-      label: label,
+      label: rotuloSemantico ?? label,
       excludeSemantics: true,
       child: Opacity(
         opacity: ativo ? 1 : 0.45,
@@ -801,6 +805,7 @@ class RoundIconButton extends StatelessWidget {
     required this.icone,
     this.onTap,
     this.rotulo,
+    this.mostrarNome = false,
   });
 
   final IconData icone;
@@ -808,6 +813,9 @@ class RoundIconButton extends StatelessWidget {
 
   /// Nome lido pelo leitor de tela e exibido como tooltip.
   final String? rotulo;
+
+  /// Mostra o nome escrito embaixo do ícone (o ícone sozinho não basta).
+  final bool mostrarNome;
 
   String get _rotulo {
     if (rotulo != null) return rotulo!;
@@ -818,13 +826,14 @@ class RoundIconButton extends StatelessWidget {
     if (icone == Icons.close_rounded) return 'Fechar';
     if (icone == Icons.ios_share_rounded) return 'Compartilhar';
     if (icone == Icons.logout_rounded) return 'Sair';
+    if (icone == Icons.group_outlined) return 'Membros';
     return 'Botão';
   }
 
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return Semantics(
+    final botao = Semantics(
       button: true,
       enabled: onTap != null,
       label: _rotulo,
@@ -857,6 +866,27 @@ class RoundIconButton extends StatelessWidget {
           ),
         ),
       ),
+    );
+    // Em tela estreita o nome escrito não cabe: fica só o nome para o leitor
+    // de tela e o tooltip (o Semantics acima continua).
+    final larga = MediaQuery.sizeOf(context).width >= 400;
+    if (!mostrarNome || !larga) return botao;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        botao,
+        ExcludeSemantics(
+          child: Text(
+            _rotulo,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: t.textoPrincipal,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1759,6 +1789,32 @@ class GridPaineis extends StatelessWidget {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+
+/// Campo com o nome escrito em cima (ex.: "Data", "Horário de início").
+class CampoRotulado extends StatelessWidget {
+  const CampoRotulado({super.key, required this.rotulo, required this.child});
+
+  final String rotulo;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 6),
+          child: ExcludeSemantics(
+            child: Text(rotulo, style: AgendaText.rotulo(t)),
+          ),
+        ),
+        child,
       ],
     );
   }

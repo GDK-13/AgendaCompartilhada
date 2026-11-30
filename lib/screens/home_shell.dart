@@ -1260,7 +1260,11 @@ class _FreeSlotsScreenState extends State<_FreeSlotsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                DropdownButton<Grupo>(
+                CampoRotulado(
+                  rotulo: 'Grupo',
+                  child: Semantics(
+                    label: 'Grupo',
+                    child: DropdownButton<Grupo>(
                   isExpanded: true,
                   value: g,
                   style: AgendaText.corpo(t),
@@ -1270,13 +1274,19 @@ class _FreeSlotsScreenState extends State<_FreeSlotsScreen> {
                       DropdownMenuItem(value: x, child: Text(x.nome)),
                   ],
                   onChanged: (v) => setState(() => _grupo = v),
+                  ),
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Expanded(
-                      child: GlassButton(
+                      child: CampoRotulado(
+                        rotulo: 'Data',
+                        child: GlassButton(
                         label: '${_dia.day}/${_dia.month}',
+                        rotuloSemantico: 'Data: ${_dia.day}/${_dia.month}',
                         onPressed: () async {
                           final d = await showDatePicker(
                               context: context,
@@ -1286,27 +1296,38 @@ class _FreeSlotsScreenState extends State<_FreeSlotsScreen> {
                           if (d != null) setState(() => _dia = d);
                         },
                       ),
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: GlassButton(
+                      child: CampoRotulado(
+                        rotulo: 'Horário de início',
+                        child: GlassButton(
                         label: _ini.format(context),
+                        rotuloSemantico:
+                            'Horário de início: ${_ini.format(context)}',
                         onPressed: () async {
                           final h = await showTimePicker(
                               context: context, initialTime: _ini);
                           if (h != null) setState(() => _ini = h);
                         },
                       ),
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: GlassButton(
+                      child: CampoRotulado(
+                        rotulo: 'Horário final',
+                        child: GlassButton(
                         label: _fim.format(context),
+                        rotuloSemantico:
+                            'Horário final: ${_fim.format(context)}',
                         onPressed: () async {
                           final h = await showTimePicker(
                               context: context, initialTime: _fim);
                           if (h != null) setState(() => _fim = h);
                         },
+                      ),
                       ),
                     ),
                   ],

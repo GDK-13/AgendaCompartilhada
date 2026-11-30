@@ -421,22 +421,26 @@ class _GroupScreenState extends State<GroupScreen> {
           children: [
             RoundIconButton(
               icone: Icons.arrow_back_rounded,
+              mostrarNome: true,
               onTap: () => Navigator.pop(context),
             ),
             const Spacer(),
             RoundIconButton(
               icone: Icons.group_outlined,
-              rotulo: 'Ver membros',
+              rotulo: 'Membros',
+              mostrarNome: true,
               onTap: () => mostrarMembros(context, g),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 8),
             RoundIconButton(
               icone: Icons.ios_share_rounded,
+              mostrarNome: true,
               onTap: () => mostrarConvite(context, g),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 8),
             RoundIconButton(
               icone: Icons.logout_rounded,
+              mostrarNome: true,
               onTap: _sair,
             ),
           ],

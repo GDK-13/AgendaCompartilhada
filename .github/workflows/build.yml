@@ -1,0 +1,140 @@
+name: Build e Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write # necessário para publicar na aba Releases
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # Guarda as dependências do Gradle entre execuções (menos downloads, menos 429).
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Verificar pasta android/
+        run: |
+          if [ ! -d android ]; then
+            echo "::error::A pasta android/ não está no repositório. Faça commit dela (ela tem o manifest, o ícone de notificação e o intent-filter do deep link)."
+            exit 1
+          fi
+
+      - name: Desligar minify/shrink (R8) no gradle
+        run: |
+          for f in android/app/build.gradle android/app/build.gradle.kts; do
+            [ -f "$f" ] || continue
+            sed -i -E 's/(isMinifyEnabled|isShrinkResources)([[:space:]]*=[[:space:]]*)true/\1\2false/g; s/(minifyEnabled|shrinkResources)([[:space:]]+)true/\1\2false/g' "$f"
+            echo "== $f =="; grep -n -i -E 'minify|shrink|proguard' "$f" || true
+          done
+
+      - run: flutter pub get
+
+      # Tenta até 3 vezes: o Maven Central às vezes devolve 429 para IPs de runners.
+      - name: Build APK
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          for i in 1 2 3; do
+            flutter build apk --release --no-shrink \
+              --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+              --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" && exit 0
+            echo "::warning::Build falhou (tentativa $i/3). Aguardando antes de tentar de novo..."
+            sleep $((i * 45))
+          done
+          exit 1
+
+      - name: Renomear APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk agenda-compartilhada.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-android
+          path: agenda-compartilhada.apk
+          compression-level: 0
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - run: flutter config --enable-windows-desktop
+      - run: flutter pub get
+
+      - name: Build
+        env:
+          CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+        run: >
+          flutter build windows --release
+          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
+          --dart-define=SUPABASE_PUBLISHABLE_KEY=${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+
+      - name: Compactar
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath agenda-compartilhada-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-windows
+          path: agenda-compartilhada-windows.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  # Só roda se os dois builds passarem e publica UMA release com os dois arquivos:
+  # - push na main -> release "latest" (arquivos substituídos a cada build)
+  # - tag v*       -> release com o nome da tag (ex.: v0.1.0)
+  release:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Definir tag da release
+        id: rel
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+            echo "pre=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+            echo "pre=true" >> "$GITHUB_OUTPUT"
+            # Move a tag "latest" para o commit atual.
+            git tag -f latest "$GITHUB_SHA"
+            git push -f origin refs/tags/latest
+          fi
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.rel.outputs.tag }}
+          name: ${{ steps.rel.outputs.tag == 'latest' && 'Última versão (main)' || steps.rel.outputs.tag }}
+          prerelease: ${{ steps.rel.outputs.pre == 'true' }}
+          files: |
+            dist/agenda-compartilhada.apk
+            dist/agenda-compartilhada-windows.zip
